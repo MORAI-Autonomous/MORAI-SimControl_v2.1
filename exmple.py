@@ -2,13 +2,14 @@ import socket
 import struct
 import threading
 import time
-import msvcrt
+import sys
+import select
 
 # =========================
 # TCP Server Config Fixed Step Mode Control
 # =========================
 TCP_SERVER_IP = "127.0.0.1"
-TCP_SERVER_PORT = 9093
+TCP_SERVER_PORT = 9091
 
 # =========================
 # UDP Sender Config (Manual Command)
@@ -20,7 +21,7 @@ UDP_PORT = 9090
 # UDP Receiver Config (Vehicle Info)
 # =========================
 VEHICLE_INFO_IP = "0.0.0.0"
-VEHICLE_INFO_PORT = 9092
+VEHICLE_INFO_PORT = 9098
 
 # Vehicle Info payload (no header)
 # int64 seconds, int32 nanos, char[24] id, float32 x18
@@ -59,6 +60,36 @@ GET_STATUS_PAYLOAD_SIZE = RESULT_SIZE + STATUS_SIZE  # 32
 
 VALID_MSG_CLASSES = {MSG_CLASS_REQ, MSG_CLASS_RESP}
 VALID_MSG_TYPES = {MSG_TYPE_FIXED_STEP, MSG_TYPE_GET_STATUS, MSG_TYPE_SAVE_DATA}
+
+MAX_CALL_NUM = 1000
+
+# =========================
+# Key Input (Windows)
+# =========================
+if sys.platform == "win32":
+    import msvcrt
+
+    def get_key() -> str:
+        # 키 입력까지 블로킹 대기
+        ch = msvcrt.getch()
+        try:
+            return ch.decode("utf-8", errors="ignore").lower()
+        except Exception:
+            return ""
+else:
+    # Linux / Mac
+    import termios
+    import tty
+
+    def get_key() -> str:
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        try:
+            tty.setraw(fd)
+            ch = sys.stdin.read(1)
+            return ch.lower()
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
 
 # =========================
@@ -277,6 +308,7 @@ def print_key_bindings():
     print("Press [2] : Send Get Fixed Mode Status Command(0x1201) via TCP")
     print("Press [3] : Send FixedStepCommand(0x1200) via TCP")        
     print("Press [4] : Send Save Data Command(0x1101) via TCP")
+    print("Press [5] : Send Auto Call")
     print(f"(UDP Vehicle Info Receiver running on port {VEHICLE_INFO_PORT}, no key needed)")
     print("Press [Q] : Quit\n")
 
@@ -407,46 +439,55 @@ def main():
 
     print_key_bindings()
 
-    manual_throttle = 1.0
+    manual_throttle = 0.3
     manual_brake = 0.0
     manual_steer = 0.0
 
     try:
         while True:
-            if msvcrt.kbhit():
-                key = msvcrt.getch().decode(errors="ignore").lower()
+            key = get_key()
+            if key == "q":
+                break
 
-                if key == "q":
-                    break
+            try:
+                if key == "1":
+                    send_manual_udp(udp_send_sock, manual_throttle, manual_brake, manual_steer)
 
-                try:
-                    if key == "1":
-                        send_manual_udp(udp_send_sock, manual_throttle, manual_brake, manual_steer)
+                elif key == "2":
+                    with lock:
+                        pending[request_id] = time.time()
+                    send_get_status(tcp_sock, request_id)
+                    request_id += 1
 
-                    elif key == "2":
+                if key == "3":
+                    step_count = 1
+                    with lock:
+                        pending[request_id] = time.time()
+                    send_fixed_step(tcp_sock, request_id, step_count)
+                    request_id += 1
+
+                elif key == "4":
+                    with lock:
+                        pending[request_id] = time.time()
+                    send_save_data(tcp_sock, request_id)
+                    request_id += 1
+
+                elif key == "5":
+                    while request_id <= MAX_CALL_NUM:
                         with lock:
                             pending[request_id] = time.time()
-                        send_get_status(tcp_sock, request_id)
-                        request_id += 1
-
-                    if key == "3":
-                        step_count = 1
-                        with lock:
-                            pending[request_id] = time.time()
-                        send_fixed_step(tcp_sock, request_id, step_count)
-                        request_id += 1
-
-                    elif key == "4":
-                        with lock:
-                            pending[request_id] = time.time()
+                        send_fixed_step(tcp_sock, request_id, step_count=1)
+                        time.sleep(0.01)  # 너무 빠르게 보내면 서버가 못 따라올 수 있으니 약간 딜레이
                         send_save_data(tcp_sock, request_id)
                         request_id += 1
+                        time.sleep(0.01)  # 너무 빠르게 보내면 서버가 못 따라올 수 있으니 약간 딜레이
 
-                except (ConnectionError, OSError):
-                    print("[ERROR] Connection lost. Attempting to reconnect...")
-                    tcp_sock.close()
-                    tcp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                    tcp_sock, receiver = reconnect(tcp_sock, receiver, pending, lock)
+
+            except (ConnectionError, OSError):
+                print("[ERROR] Connection lost. Attempting to reconnect...")
+                tcp_sock.close()
+                tcp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                tcp_sock, receiver = reconnect(tcp_sock, receiver, pending, lock)
 
             time.sleep(0.01)
 
