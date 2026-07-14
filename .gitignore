@@ -9,6 +9,7 @@ runs/
 # Generated UDP debug CSV logs
 /logs/*.csv
 
+.github/workflows/
 # Added by code-review-graph
 .code-review-graph/
 
