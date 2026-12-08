@@ -44,6 +44,10 @@ pip install -r requirements.txt
 `protobuf` is needed by the Automation API client only; the message definitions
 come from the simulator.
 
+Signing in from Simulation Control (headless launch) needs the login server's address:
+set `api_base_url` in `config/simulation_control.json` or the `MORAI_API_BASE_URL`
+environment variable. It is not built in.
+
 ## Automation API
 
 The Automation API is the simulator's TCP API for programs and LLM agents: open a
@@ -94,10 +98,10 @@ The specification lives in the simulator repository (interfaceplugins). These
 links are for MORAI developers; customers can ask their MORAI contact for the
 specification.
 
-- [`Docs/AutomationApi.md`](https://gitlab.morai.ai/sim-v2/interfaceplugins/-/blob/main/Docs/AutomationApi.md):
+- `Docs/AutomationApi.md`:
   transport, states and modes, units and coordinate frames, entities, settings,
-  task sequences, errors ([Korean](https://gitlab.morai.ai/sim-v2/interfaceplugins/-/blob/main/Docs/AutomationApi.ko.md))
-- [`Docs/AutomationApiReference.md`](https://gitlab.morai.ai/sim-v2/interfaceplugins/-/blob/main/Docs/AutomationApiReference.md):
+  task sequences, errors (Korean: `Docs/AutomationApi.ko.md`)
+- `Docs/AutomationApiReference.md`:
   every request and response message, field by field
 
 ## Automated Tests

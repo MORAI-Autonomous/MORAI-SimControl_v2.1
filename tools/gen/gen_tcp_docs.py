@@ -53,8 +53,8 @@ def render_generation_note(revision_root: Path = ROOT, revision_ref: str | None 
     if revision_ref:
         revision = revision_ref
     else:
-        branch = _run_git(["rev-parse", "--abbrev-ref", "HEAD"], revision_root)
-        revision = branch if branch != "unknown" else "unknown"
+        # The working branch is not named: it may carry a person's name, and the docs are public.
+        revision = "main"
     return [
         "> 이 Markdown/HTML 문서는 자동 생성됩니다. 생성된 문서를 직접 편집하지 말고 코드와 스크립트에서 수정한 뒤 다시 생성하세요.",
         ">",

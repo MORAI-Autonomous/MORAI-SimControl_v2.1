@@ -2,12 +2,12 @@
 
   python rdop_target.py            show the current target of each file
   python rdop_target.py local      127.0.0.1:10033 (rdop_mock_server.py)
-  python rdop_target.py dev        112.175.92.234:10033
-  python rdop_target.py prod       10.55.22.161:10033
-  python rdop_target.py 192.168.0.5:10033   any other address
+  python rdop_target.py dev        the address in RDOP_DEV_ADDR (<ip>:<port>)
+  python rdop_target.py prod       the address in RDOP_PROD_ADDR (<ip>:<port>)
+  python rdop_target.py <ip>:<port>   any other address
 
 The simulator repository is given by --sim-root or the MORAI_SIM_ROOT environment variable:
-  python rdop_target.py local --sim-root D:/Dev/clone_morai_world_ue5.8
+  python rdop_target.py local --sim-root <simulator project>
 
 Only destinationAddr.ip/port is rewritten, in place, so formatting and line endings are kept.
 CameraLocationPost is left alone: it goes to a separate control server, not RDOP.
@@ -21,9 +21,19 @@ import sys
 
 TARGETS = {
     "local": ("127.0.0.1", 10033),
-    "dev": ("112.175.92.234", 10033),
-    "prod": ("10.55.22.161", 10033),
 }
+# Server addresses are not kept in this public repository: they come from the environment.
+NAMED_ENV = {
+    "dev": "RDOP_DEV_ADDR",
+    "prod": "RDOP_PROD_ADDR",
+}
+
+
+def parse_addr(text):
+    ip, sep, port = text.strip().rpartition(":")
+    if not sep or not ip or not port.isdigit():
+        return None
+    return ip, int(port)
 
 FILES = [
     os.path.join("Monitoring", "CameraLocationGet.json"),
@@ -37,7 +47,8 @@ ADDR_RE = re.compile(r'("destinationAddr"\s*:\s*\{\s*"ip"\s*:\s*")([^"]*)("\s*,\
 
 def main():
     parser = argparse.ArgumentParser(description="Point the simulator's RDOP interface files at a server")
-    parser.add_argument("target", nargs="?", help="|".join(TARGETS) + " or <ip>:<port>; omit to show")
+    parser.add_argument("target", nargs="?",
+                        help="|".join(list(TARGETS) + list(NAMED_ENV)) + " or <ip>:<port>; omit to show")
     parser.add_argument("--sim-root", default=os.environ.get("MORAI_SIM_ROOT"),
                         help="simulator repository root (default: MORAI_SIM_ROOT)")
     args = parser.parse_args()
@@ -49,12 +60,17 @@ def main():
         sys.exit("not a simulator repository (no Content/NetworkInterface): " + args.sim_root)
 
     target = args.target.lower() if args.target else None
-    if target is not None and target not in TARGETS:
+    if target in NAMED_ENV:
+        addr = parse_addr(os.environ.get(NAMED_ENV[target], ""))
+        if addr is None:
+            sys.exit("set {} to the {} server as <ip>:<port>".format(NAMED_ENV[target], target))
+        TARGETS[target] = addr
+    elif target is not None and target not in TARGETS:
         # Any other address as ip:port, e.g. a mock running on another PC
-        ip, sep, port = target.rpartition(":")
-        if not sep or not ip or not port.isdigit():
-            sys.exit("usage: rdop_target.py [{}|<ip>:<port>]".format("|".join(TARGETS)))
-        TARGETS[target] = (ip, int(port))
+        addr = parse_addr(target)
+        if addr is None:
+            sys.exit("usage: rdop_target.py [{}|<ip>:<port>]".format("|".join(list(TARGETS) + list(NAMED_ENV))))
+        TARGETS[target] = addr
 
     for rel in FILES:
         path = os.path.join(interface_root, rel)
