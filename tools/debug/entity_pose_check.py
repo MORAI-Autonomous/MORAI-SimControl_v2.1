@@ -10,7 +10,7 @@ Prints what it sees rather than judging it (SEEN lines):
   [E] Running: SetEntityTransform on a running vehicle - where is it right after, and a second later?
 The scenario is changed in memory only; nothing is saved.
 
-    python tools/entity_pose_check.py --vehicle gv_car_hdioniq5_2023 --x 250 --y -300
+    python tools/debug/entity_pose_check.py --vehicle gv_car_hdioniq5_2023 --x 250 --y -300
 
 Pick a free, flat spot on the map for --x/--y (map frame metres, as the property panel shows).
 """
@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import transport.protocol_defs as proto                       # noqa: E402
 from transport.proto_client import ProtoCallError, ProtoClient  # noqa: E402

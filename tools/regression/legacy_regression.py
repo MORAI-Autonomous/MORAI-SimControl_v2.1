@@ -20,9 +20,9 @@ Phase B (--scenario-run): plays a scenario in fixed-step mode and exercises the 
 Never sent: 0x1005 ShutdownSimulator. Not exercised with valid payloads (they switch the world or
 the mode): 0x1003 SetSimulatorMode, 0x1004 LoadMap, 0x1601 LoadTrafficScenario, 0x1602 TrafficGenerate.
 
-    python tools/legacy_regression.py
-    python tools/legacy_regression.py --scenario-run --scenario CTO-1721
-    python tools/legacy_regression.py --scenario-run --suite-path "C:/.../CTO-1721 Project Suite.msuite"
+    python tools/regression/legacy_regression.py
+    python tools/regression/legacy_regression.py --scenario-run --scenario CTO-1721
+    python tools/regression/legacy_regression.py --scenario-run --suite-path "C:/.../CTO-1721 Project Suite.msuite"
 """
 
 import argparse
@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, List, Optional
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import transport.protocol_defs as proto  # noqa: E402
 import transport.tcp_transport as tcp    # noqa: E402

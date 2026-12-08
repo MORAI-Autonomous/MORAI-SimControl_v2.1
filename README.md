@@ -14,7 +14,7 @@ The repository also includes:
 - **MORAI Simulation Control**, a lightweight application focused on simulator
   launch, Suite loading, simulation-time configuration, and scenario control.
 - **An Automation API client** (`ProtoClient`) that calls the simulator's
-  Automation API by name, without generated code, and the scripts in `tools/`
+  Automation API by name, without generated code, and the tests in `automation/`
   that check each API against a running simulator.
 
 ## Applications
@@ -125,59 +125,63 @@ update: change the tests there, not here.
 
 ## Tools
 
-Scripts under `tools/` run against a running simulator. The checks print one `OK`
-or `FAIL` line per step and end with `all OK` or the number of failures; the top
-of each script says what it needs (logged in, a map open, the editing mode, ...).
-`--ip` / `--port` default to `127.0.0.1:20000`.
+API checks are pytest tests in [`automation/`](#automated-tests). The scripts under `tools/` are the
+rest, grouped by what they are for. The ones that talk to the simulator take `--ip` / `--port`
+(default `127.0.0.1:20000`); the top of each script says what it needs (logged in, a map open, ...).
 
-### API checks
+```text
+tools/
+  measure/      rtf_check, determinism_check, h264_check     measure; the numbers depend on the PC
+  regression/   legacy_regression                           legacy TCP responses, byte for byte
+  debug/        entity_pose_check, verify_bbox_ids, udp_debug/
+  mocks/        rdop_mock/
+  examples/     place_on_lane
+  gen/          gen_tcp_docs, export_sensor_defaults        generated docs and data
+```
+
+### Measure
+
+| Script | Measures | Example |
+|---|---|---|
+| `rtf_check.py` | Real-time factor reached per target FPS and factor | `python tools/measure/rtf_check.py --fps 20 25 --rtf 1 2 0 --out <name>.md` |
+| `determinism_check.py` | Repeated runs compared bit for bit (statelogs); `--capture-record` / `--compare-record` compare a stepped run's interface record between two builds | `python tools/measure/determinism_check.py --vehicles Car_1 Car_2 --repeat 2 --out <name>.md` |
+| `h264_check.py` | H.264 camera output (Camera H264 template over UDP), decoded with PyAV | `python tools/measure/h264_check.py --port <port> --show` |
+
+Given a bare file name, `--out` writes to `measurements/rtf/` or `measurements/determinism/`, which
+git ignores. `--capture-record <label>` keeps its copy under `measurements/record/<label>/`.
+`determinism_check.py` finds the simulator's logs through `--log-root` or the `MORAI_SIM_LOG_ROOT`
+environment variable (several folders separated by `;` on Windows, `:` elsewhere): `SimulationLogs`
+under the folder the simulator was started from.
+
+### Regression
 
 | Script | Checks | Example |
 |---|---|---|
-| `state_check.py` | States and modes: what each API needs, and the refusals | `python tools/state_check.py` |
-| `openmap_check.py` | `OpenMap` | `python tools/openmap_check.py --map <map>` |
-| `catalog_check.py` | `GetObjectCatalog` | `python tools/catalog_check.py` |
-| `scenario_check.py` | Suite and scenario operation | `python tools/scenario_check.py` |
-| `entity_check.py` | Creating, moving, listing and deleting entities | `python tools/entity_check.py --vehicle <model> --x <x> --y <y>` |
-| `vehicle_settings_check.py` | Vehicle role, driving mode, control source, `settings_json` | `python tools/vehicle_settings_check.py --vehicle <model> --x <x> --y <y>` |
-| `sensor_check.py` | Mounting sensors and their settings | `python tools/sensor_check.py --vehicle <model> --camera <model> --x <x> --y <y>` |
-| `manual_control_check.py` | `ManualControl` and the control source gate | `python tools/manual_control_check.py --vehicle <model> --x <x> --y <y>` |
-| `time_mode_check.py` | Time mode and `StepSimulation` | `python tools/time_mode_check.py` |
-| `fidelity_check.py` | Precision/flow regions | `python tools/fidelity_check.py` |
-| `observation_check.py` | Viewpoint, `ScreenToWorld`, captures, camera images | `python tools/observation_check.py --vehicle Car_1 --camera Camera_1` |
-| `road_info_check.py` | Lanes and junctions around a point, lane connections | `python tools/road_info_check.py` |
-| `legacy_regression.py` | The 21 legacy TCP opcodes | `python tools/legacy_regression.py` |
-| `rtf_check.py` | Real-time factor reached per target FPS and factor | `python tools/rtf_check.py --fps 20 25 --rtf 1 2 0 --out <name>.md` |
-| `determinism_check.py` | Repeated runs compared bit for bit (statelogs); `--capture-record` / `--compare-record` compare a stepped run's interface record between two builds | `python tools/determinism_check.py --vehicles Car_1 Car_2 --repeat 2 --out <name>.md` |
-| `h264_check.py` | H.264 camera output (Camera H264 template over UDP), decoded with PyAV | `python tools/h264_check.py --port <port> --show` |
-
-`rtf_check.py` and `determinism_check.py` measure, so their results depend on the PC. Given a bare
-file name, `--out` writes to `measurements/rtf/` or `measurements/determinism/`, which git ignores.
-`--capture-record <label>` keeps its copy under `measurements/record/<label>/`. `determinism_check.py` finds the
-simulator's logs through `--log-root` or the `MORAI_SIM_LOG_ROOT` environment variable (several folders
-separated by `;` on Windows, `:` elsewhere): `SimulationLogs` under the folder the simulator was started from.
-
-`entity_pose_check.py` (`--vehicle <model> --x <x> --y <y>`) does not judge: it
-prints how the simulator applies a given pose (`SEEN` lines), for the specification.
-
-`<model>` is a name from `GetObjectCatalog`; `<x> <y>` a free spot on the map, in
-the map frame (metres).
-
-### Examples
-
-| Script | Does |
-|---|---|
-| `place_on_lane.py` | Places a vehicle on the lane nearest to what the camera looks at, facing along it; `--lane N` for a road's Nth lane, `--ahead` to move along the lane |
+| `legacy_regression.py` | The 21 legacy TCP opcodes, parsed with SimControl's own parsers so any change in a response's layout fails | `python tools/regression/legacy_regression.py` |
 
 ### Debugging and mocks
 
 | Path | Purpose |
 |---|---|
-| `udp_debug/` | UDP payload parsing and debugging scripts ([README](tools/udp_debug/README.md)) |
-| `rdop_mock/` | Mock RDOP REST server and target for traffic integration tests ([README](tools/rdop_mock/README.md)) |
-| `verify_bbox_ids.py` | Checks bbox class/instance ids against the semantic/instance image colors |
-| `export_sensor_defaults.py` | Writes every sensor model's default settings for the simulator repository |
-| `gen_tcp_docs.py` | Generates [`docs/tcp-api.md`](docs/tcp-api.md) for the legacy TCP API |
+| `debug/entity_pose_check.py` | Prints how the simulator applies a given pose (`SEEN` lines, no verdict), for the specification: `--vehicle <model> --x <x> --y <y>` |
+| `debug/verify_bbox_ids.py` | Checks bbox class/instance ids against the semantic/instance image colors |
+| `debug/udp_debug/` | UDP payload parsing and debugging scripts ([README](tools/debug/udp_debug/README.md)) |
+| `mocks/rdop_mock/` | Mock RDOP REST server and target for traffic integration tests ([README](tools/mocks/rdop_mock/README.md)) |
+
+`<model>` is a name from `GetObjectCatalog`; `<x> <y>` a free spot on the map, in the map frame (metres).
+
+### Examples
+
+| Script | Does |
+|---|---|
+| `examples/place_on_lane.py` | Places a vehicle on the lane nearest to what the camera looks at, facing along it; `--lane N` for a road's Nth lane, `--ahead` to move along the lane |
+
+### Generators
+
+| Script | Writes |
+|---|---|
+| `gen/gen_tcp_docs.py` | [`docs/tcp-api.md`](docs/tcp-api.md) for the legacy TCP API (`--check` in CI) |
+| `gen/export_sensor_defaults.py` | Every sensor model's default settings, for the simulator repository |
 
 ## Interface Console Features
 
@@ -207,7 +211,7 @@ The legacy opcodes (`0x1001` ... `0x1602`) are frozen and kept for existing
 clients; new work uses the Automation API. Their packets are hand-packed bytes
 defined in [`src/transport/message_schema.py`](src/transport/message_schema.py);
 the generated reference is [`docs/tcp-api.md`](docs/tcp-api.md).
-`tools/legacy_regression.py` checks them against a running simulator.
+`tools/regression/legacy_regression.py` checks them against a running simulator.
 
 UDP payload parsing and generation use `templates/**/*.tmpl`. Templates are
 resolved by file name so panels do not need to know their exact subfolder.
@@ -226,7 +230,7 @@ src/receivers/                   UDP receivers
 src/panels/                      DearPyGUI panels
 src/runners/                     Long-running control features
 automation/                      Automated API tests (pytest), synced from the simulator
-tools/                           API checks, examples, debugging scripts
+tools/                           Measurement, regression, debugging, examples, generators
 config/                          Local runtime state
 ```
 
@@ -243,7 +247,7 @@ config/                          Local runtime state
 Offline, no simulator needed:
 
 ```bash
-python tools/gen_tcp_docs.py --check
+python tools/gen/gen_tcp_docs.py --check
 python -m unittest tests.test_tcp_payloads tests.test_scenario_control
 python -m compileall -q morai_interface_console.py simulation_control.py cli sitecustomize.py src tools tests
 ```

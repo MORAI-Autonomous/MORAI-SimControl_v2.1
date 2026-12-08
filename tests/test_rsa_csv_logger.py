@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-UDP_DEBUG_DIR = ROOT / "tools" / "udp_debug"
+UDP_DEBUG_DIR = ROOT / "tools" / "debug" / "udp_debug"
 if str(UDP_DEBUG_DIR) not in sys.path:
     sys.path.insert(0, str(UDP_DEBUG_DIR))
 
