@@ -1,6 +1,6 @@
 """Check that bbox class_id/instance_id (packed 0x00RRGGBB) match the semantic/instance PNG colors.
 
-Usage: python tools/verify_bbox_ids.py "<SimulationLogs>/<interface_...>/<Scenario>"
+Usage: python tools/debug/verify_bbox_ids.py "<SimulationLogs>/<interface_...>/<Scenario>"
 Expects 2d/, bb3d/ CSV logs and seman/, inst/ PNG logs under that directory.
 """
 from __future__ import annotations

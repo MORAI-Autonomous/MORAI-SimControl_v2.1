@@ -22,13 +22,13 @@ RDOP 서버 없이 시뮬레이터의 RDOP REST 연동(관제 / 이력 재생 / 
 
 ```bash
 # 1. 시뮬레이터 인터페이스를 모의 서버로 (끝나면 반드시 dev 로 되돌릴 것 - git 추적 파일)
-python tools/rdop_mock/rdop_target.py local --sim-root D:/Dev/clone_morai_world_ue5.8
+python tools/mocks/rdop_mock/rdop_target.py local --sim-root D:/Dev/clone_morai_world_ue5.8
 
 # 2. 모의 서버 (NAS 경로 매핑까지 확인)
-python tools/rdop_mock/rdop_mock_server.py --stage-root //10.100.100.5/log_storage/rdop_test --macro-file <anmroutes 파일>
+python tools/mocks/rdop_mock/rdop_mock_server.py --stage-root //10.100.100.5/log_storage/rdop_test --macro-file <anmroutes 파일>
 
 # 3. 되돌리기
-python tools/rdop_mock/rdop_target.py dev --sim-root D:/Dev/clone_morai_world_ue5.8
+python tools/mocks/rdop_mock/rdop_target.py dev --sim-root D:/Dev/clone_morai_world_ue5.8
 ```
 
 시뮬레이터 쪽 설정 (에디터 콘솔 또는 `Engine.ini` 의 `[SystemSettings]`):

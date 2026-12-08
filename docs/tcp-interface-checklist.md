@@ -34,8 +34,8 @@ Generated documentation and most payload tests are derived from that schema. Avo
 ## Validation
 
 ```bash
-python tools/gen_tcp_docs.py
-python tools/gen_tcp_docs.py --check
+python tools/gen/gen_tcp_docs.py
+python tools/gen/gen_tcp_docs.py --check
 python -m unittest tests.test_tcp_payloads
 ```
 

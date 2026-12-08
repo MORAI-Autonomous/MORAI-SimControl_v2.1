@@ -18,8 +18,8 @@ logging started before the feed or stopped after it. Rows outside the overlap
 are reported as lead-in / tail-out, not as loss.
 
 Usage:
-    python tools/udp_debug/rsa_compare_truth.py sent.csv RsaLog_20260916_135543.csv
-    python tools/udp_debug/rsa_compare_truth.py sent.csv "logs/RsaLog_*.csv"     # split parts
+    python tools/debug/udp_debug/rsa_compare_truth.py sent.csv RsaLog_20260916_135543.csv
+    python tools/debug/udp_debug/rsa_compare_truth.py sent.csv "logs/RsaLog_*.csv"     # split parts
 
 Exit code is 1 if any row was lost, corrupted, or displayed against expectation.
 """

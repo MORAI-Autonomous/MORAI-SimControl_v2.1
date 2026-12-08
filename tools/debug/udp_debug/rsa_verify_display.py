@@ -15,7 +15,7 @@ The reconstruction mirrors ARSAInstancedRenderer exactly:
   - one instance per VehicleId, so a repeated id is one vehicle, not two.
 
 Usage:
-    python tools/udp_debug/rsa_verify_display.py <RsaLog.csv> [--keepalive 1.0] [--cell 20]
+    python tools/debug/udp_debug/rsa_verify_display.py <RsaLog.csv> [--keepalive 1.0] [--cell 20]
 """
 
 import argparse
