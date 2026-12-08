@@ -26,6 +26,14 @@ sending commands meanwhile. Nothing is saved; the scenario is left stopped in FI
     python tools/determinism_check.py --vehicles Car_1 Car_2 --rtf 1 0 --repeat 2
     python tools/determinism_check.py --vehicles Car_1 Car_2 --mode variable --repeat 2
 
+Record output (MSVM-3141): the interface record files a stepped run writes, compared between two
+builds. Capture once per build under a label, then compare the labels; the file sets per interface
+folder must match (byte identity is reported, not required, since some records carry wall time).
+
+    python tools/determinism_check.py --capture-record before
+    python tools/determinism_check.py --capture-record after
+    python tools/determinism_check.py --compare-record before after
+
 --pdt sets physics_delta_time_ms (builds before MSVM-3077); the substeps it gives at --fps are shown
 (ceil(tick / pdt)). --substeps sets the physics substep count, on builds that take it.
 
@@ -36,10 +44,14 @@ from 15 s throttle 0 and brake 0.5. Free running sends only the value at t = 0.
 import argparse
 import csv
 import glob
+import hashlib
+import json
+import shutil
 import math
 import os
 import sys
 import time
+from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -158,6 +170,89 @@ def run_once(client: ProtoClient, args, base: dict, rtf: float, pdt: Optional[in
     return {"path": path, "rows": read_statelog(path, args.sim_seconds), "wall_s": time.time() - started}
 
 
+RECORD_DIR = Path(__file__).resolve().parents[1] / "measurements" / "record"
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def newest_interface_dir(log_roots: List[str], after: float) -> Optional[Path]:
+    found = [Path(p) for root in log_roots for p in glob.glob(os.path.join(root, "*", "interface_*"))
+             if os.path.isdir(p) and os.path.getmtime(p) >= after]
+    return max(found, key=lambda d: d.stat().st_mtime) if found else None
+
+
+def capture_record(args) -> int:
+    """Steps the open scenario (single steps, then batches) and keeps the interface record it writes."""
+    out = RECORD_DIR / args.capture_record
+    if out.exists():
+        print(f"[ERROR] {out} exists; remove it first")
+        return 1
+    steps = []
+    started = time.time()
+    with ProtoClient(args.ip, args.port, timeout=120) as client:
+        client.load_schema()
+        print("time mode:", client.call("GetTimeMode").get("config"))
+        client.call("SetScenarioMode", mode="SCENARIO_MODE_PLAY")
+        client.call("ControlScenario", action="SCENARIO_ACTION_START")
+        try:
+            # save_mode defaults to SKIP: a step records nothing unless asked to.
+            for _ in range(args.single_steps):
+                steps.append(client.call("StepSimulation", step_count=1, save_mode="SAVE_MODE_DEFAULT"))
+            for _ in range(args.batches):
+                steps.append(client.call("StepSimulation", step_count=args.batch_size, save_mode="SAVE_MODE_DEFAULT"))
+        finally:
+            stop(client)
+    time.sleep(2.0)  # let the record workers flush
+    src = newest_interface_dir(args.log_root, started - 5)
+    if src is None:
+        print("[ERROR] no interface_<ts> record folder under", args.log_root)
+        return 1
+    shutil.copytree(src, out / "record")
+    files = sorted(p for p in (out / "record").rglob("*") if p.is_file())
+    manifest = {
+        "source": str(src),
+        "steps": steps,
+        "files": [{"path": p.relative_to(out / "record").as_posix(), "size": p.stat().st_size, "sha256": sha256(p)}
+                  for p in files],
+    }
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(f"copied {len(files)} files from {src} -> {out}")
+    return 0
+
+
+def compare_record(label_a: str, label_b: str) -> int:
+    """Per interface folder: same file names (required), and how many are byte-identical."""
+    def load(label):
+        manifest = json.loads((RECORD_DIR / label / "manifest.json").read_text(encoding="utf-8"))
+        groups = defaultdict(dict)
+        for f in manifest["files"]:
+            folder, _, name = f["path"].rpartition("/")
+            groups[folder][name] = f
+        return manifest, groups
+
+    a, ga = load(label_a)
+    b, gb = load(label_b)
+    print(f"steps answered: {len(a['steps'])} vs {len(b['steps'])}")
+    ok = True
+    for folder in sorted(set(ga) | set(gb)):
+        fa, fb = ga.get(folder, {}), gb.get(folder, {})
+        same_names = sorted(fa) == sorted(fb)
+        identical = sum(1 for n in fa if n in fb and fa[n]["sha256"] == fb[n]["sha256"])
+        ok &= same_names
+        print(f"{'OK  ' if same_names else 'DIFF'} {folder or '.'}: {len(fa)} vs {len(fb)} files, identical bytes {identical}")
+        if not same_names:
+            print("     only in", label_a, sorted(set(fa) - set(fb))[:10])
+            print("     only in", label_b, sorted(set(fb) - set(fa))[:10])
+    print("RESULT:", "same file sets" if ok else "file sets differ")
+    return 0 if ok else 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ip", default=proto.TCP_SERVER_IP)
@@ -172,12 +267,25 @@ def main() -> int:
     ap.add_argument("--repeat", type=int, default=2)
     ap.add_argument("--sim-seconds", type=float, default=20.0)
     # The simulator writes under its working directory: the project when launched from it, the engine
-    # folder when the editor is launched from the engine
-    ap.add_argument("--log-root", nargs="+", default=[r"D:\Dev\clone_morai_world_ue5.8\SimulationLogs",
-                                                     r"C:\Program Files\Epic Games\UE_5.8\SimulationLogs"])
+    # folder when the editor is launched from the engine. Several roots may be given.
+    env_roots = [p for p in os.environ.get("MORAI_SIM_LOG_ROOT", "").split(os.pathsep) if p]
+    ap.add_argument("--log-root", nargs="+", default=env_roots,
+                    help="SimulationLogs folder(s) of the simulator; default: MORAI_SIM_LOG_ROOT")
     ap.add_argument("--out", help="also write the tables to this Markdown file (a bare name goes to measurements/determinism/)")
     ap.add_argument("--label", default="")
+    ap.add_argument("--capture-record", metavar="LABEL",
+                    help="step the open scenario and keep its interface record under measurements/record/LABEL")
+    ap.add_argument("--compare-record", nargs=2, metavar=("LABEL_A", "LABEL_B"), help="compare two captured records")
+    ap.add_argument("--single-steps", type=int, default=40, help="--capture-record: single steps first")
+    ap.add_argument("--batches", type=int, default=4, help="--capture-record: then this many batches")
+    ap.add_argument("--batch-size", type=int, default=10, help="--capture-record: steps per batch")
     args = ap.parse_args()
+    if args.compare_record:
+        return compare_record(*args.compare_record)
+    if not args.log_root:
+        ap.error("give --log-root or set MORAI_SIM_LOG_ROOT (the simulator's SimulationLogs folder)")
+    if args.capture_record:
+        return capture_record(args)
     if args.mode == "variable" or args.stepped:
         args.rtf = [1.0]
 
