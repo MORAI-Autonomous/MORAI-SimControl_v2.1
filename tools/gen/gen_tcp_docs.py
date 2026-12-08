@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 for path in (SRC, ROOT):
     if str(path) not in sys.path:
@@ -615,9 +615,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         current = OUTPUT_PATH.read_text(encoding="utf-8") if OUTPUT_PATH.exists() else ""
         current_html = HTML_OUTPUT_PATH.read_text(encoding="utf-8") if HTML_OUTPUT_PATH.exists() else ""
         if normalize_generated_at(current) != normalize_generated_at(rendered):
-            raise SystemExit("docs/tcp-api.md is out of date. Run: python tools/gen_tcp_docs.py")
+            raise SystemExit("docs/tcp-api.md is out of date. Run: python tools/gen/gen_tcp_docs.py")
         if normalize_generated_at(current_html) != normalize_generated_at(rendered_html):
-            raise SystemExit("docs/tcp-api.html is out of date. Run: python tools/gen_tcp_docs.py")
+            raise SystemExit("docs/tcp-api.html is out of date. Run: python tools/gen/gen_tcp_docs.py")
         return 0
 
     OUTPUT_PATH.write_text(rendered, encoding="utf-8")

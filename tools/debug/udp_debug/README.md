@@ -35,17 +35,17 @@
 ## Run
 
 ```bash
-python tools/udp_debug/molit8_parser_rsa.py parse
-python tools/udp_debug/molit8_parser_rsa.py record --log-dir logs
-python tools/udp_debug/molit8_parser_rsa.py bypass --target 127.0.0.1:50002
+python tools/debug/udp_debug/molit8_parser_rsa.py parse
+python tools/debug/udp_debug/molit8_parser_rsa.py record --log-dir logs
+python tools/debug/udp_debug/molit8_parser_rsa.py bypass --target 127.0.0.1:50002
 
-python tools/udp_debug/molit8_parser_pvd.py parse
-python tools/udp_debug/molit8_parser_pvd.py bypass --target 127.0.0.1:50001
+python tools/debug/udp_debug/molit8_parser_pvd.py parse
+python tools/debug/udp_debug/molit8_parser_pvd.py bypass --target 127.0.0.1:50001
 
-python tools/udp_debug/rsa_dummy_feed.py
-python tools/udp_debug/rsa_dummy_feed.py --population 30 --outside 10 --truth sent.csv
-python tools/udp_debug/rsa_compare_truth.py sent.csv "RsaLog_*.csv"
-python tools/udp_debug/rsa_verify_display.py RsaLog_20260916_135543.csv
+python tools/debug/udp_debug/rsa_dummy_feed.py
+python tools/debug/udp_debug/rsa_dummy_feed.py --population 30 --outside 10 --truth sent.csv
+python tools/debug/udp_debug/rsa_compare_truth.py sent.csv "RsaLog_*.csv"
+python tools/debug/udp_debug/rsa_verify_display.py RsaLog_20260916_135543.csv
 ```
 
 ## Notes

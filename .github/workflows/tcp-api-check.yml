@@ -36,7 +36,7 @@ jobs:
             BASE_SHA="$(git rev-list --max-parents=0 HEAD)"
           fi
 
-          if git diff --name-only "$BASE_SHA" "${{ github.sha }}" | grep -E '^(src/transport/|tools/gen_tcp_docs\.py|docs/tcp-api\.(md|html)|tests/test_tcp_payloads\.py)' >/dev/null; then
+          if git diff --name-only "$BASE_SHA" "${{ github.sha }}" | grep -E '^(src/transport/|tools/gen/gen_tcp_docs\.py|docs/tcp-api\.(md|html)|tests/test_tcp_payloads\.py)' >/dev/null; then
             echo "tcp_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "tcp_changed=false" >> "$GITHUB_OUTPUT"
@@ -48,7 +48,7 @@ jobs:
 
       - name: Verify generated TCP API docs
         if: steps.changed.outputs.tcp_changed == 'true'
-        run: python tools/gen_tcp_docs.py --check --revision-ref "${{ github.head_ref || github.ref_name }}"
+        run: python tools/gen/gen_tcp_docs.py --check --revision-ref "${{ github.head_ref || github.ref_name }}"
 
       - name: Run TCP payload golden tests
         if: steps.changed.outputs.tcp_changed == 'true'

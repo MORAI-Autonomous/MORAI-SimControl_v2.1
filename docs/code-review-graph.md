@@ -97,7 +97,7 @@ flowchart TD
     runners["src/runners/ad_runner.py / src/runners/lane_runner.py / src/runners/step_ad_runner.py"]
     docs["docs/tcp-api.md<br/>generated API reference"]
     tests["tests/test_tcp_payloads.py"]
-    generator["tools/gen_tcp_docs.py"]
+    generator["tools/gen/gen_tcp_docs.py"]
 
     schema --> defs
     schema --> tcp
@@ -180,7 +180,7 @@ flowchart TD
 3. `src/panels/*` UI integration, checking `utils.ui_queue.post()` for background-thread UI writes
 4. Runner wrappers: `src/runners/lane_runner.py`, `src/runners/ad_runner.py`, `src/runners/step_ad_runner.py`
 5. Domain logic: `src/lane_control/*` or `src/autonomous_driving/*`
-6. Docs and tests: `docs/*`, `tools/gen_tcp_docs.py`, `tests/test_tcp_payloads.py`
+6. Docs and tests: `docs/*`, `tools/gen/gen_tcp_docs.py`, `tests/test_tcp_payloads.py`
 
 ## High-Risk Review Boundaries
 
@@ -194,6 +194,6 @@ flowchart TD
 
 ```bash
 python -m py_compile morai_interface_console.py src/panels/camera_sensor_panel.py src/receivers/camera_depth_receiver.py
-python tools/gen_tcp_docs.py --check
+python tools/gen/gen_tcp_docs.py --check
 python -m unittest tests.test_tcp_payloads
 ```

@@ -8,8 +8,8 @@ come in chunks with the network plugin's chunk header.
 Decoding starts at the first keyframe; a gap in frame_index means frames were lost, and decoding waits
 for the next keyframe. Needs PyAV (pip install av); with OpenCV the decoded frames are shown in a window.
 
-    python tools/h264_check.py --port 9200 --seconds 10
-    python tools/h264_check.py --port 9200 --show --save last_frame.png
+    python tools/measure/h264_check.py --port 9200 --seconds 10
+    python tools/measure/h264_check.py --port 9200 --show --save last_frame.png
 """
 
 from __future__ import annotations
