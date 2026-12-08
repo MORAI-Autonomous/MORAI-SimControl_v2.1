@@ -8,9 +8,9 @@ time passed (the answer's sim_time and real_time, and the simulator's own measur
 table; run it before and after a change to compare. Leaves the scenario stopped in the FIXED mode at
 1x when done.
 
-    python tools/rtf_check.py
-    python tools/rtf_check.py --fps 50 100 --rtf 0.25 0.5 1 2 4 0 --seconds 10
-    python tools/rtf_check.py --out rtf_before_sangam.md --label "before, Sangam"
+    python tools/measure/rtf_check.py
+    python tools/measure/rtf_check.py --fps 50 100 --rtf 0.25 0.5 1 2 4 0 --seconds 10
+    python tools/measure/rtf_check.py --out rtf_before_sangam.md --label "before, Sangam"
 
 target_rtf 0 means unlimited. Values the simulator refuses (for example 0.25 before MSVM-3077) are
 shown as refused. Open a scenario first; it is played, nothing is saved.
@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import transport.protocol_defs as proto                       # noqa: E402
 from transport.proto_client import ProtoCallError, ProtoClient  # noqa: E402
@@ -119,7 +119,7 @@ def main() -> int:
         out = Path(args.out)
         if out.parent == Path("."):
             # A bare file name goes to measurements/rtf/ (git-ignored: results differ per PC)
-            out = Path(__file__).resolve().parents[1] / "measurements" / "rtf" / out
+            out = Path(__file__).resolve().parents[2] / "measurements" / "rtf" / out
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
         print(f"written to {out}")

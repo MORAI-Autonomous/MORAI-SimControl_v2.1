@@ -20,10 +20,10 @@ Default target is 127.0.0.1:16002 -- the RoadSideAlert interface. Note that
 16001 is ProbeVehicleData, a different feed.
 
 Usage:
-    python tools/udp_debug/rsa_dummy_feed.py                       # one vehicle per class
-    python tools/udp_debug/rsa_dummy_feed.py --population 30 --truth sent.csv
-    python tools/udp_debug/rsa_dummy_feed.py --population 30 --outside 10
-    python tools/udp_debug/rsa_dummy_feed.py --once --dump-hex     # single packet, print bytes
+    python tools/debug/udp_debug/rsa_dummy_feed.py                       # one vehicle per class
+    python tools/debug/udp_debug/rsa_dummy_feed.py --population 30 --truth sent.csv
+    python tools/debug/udp_debug/rsa_dummy_feed.py --population 30 --outside 10
+    python tools/debug/udp_debug/rsa_dummy_feed.py --once --dump-hex     # single packet, print bytes
 
 VERIFYING THAT WHAT IS DRAWN IS WHAT WAS SENT
 
@@ -550,7 +550,7 @@ def main():
         if args.truth:
             print("  ground truth written to %s" % args.truth)
             print("  compare against the simulator's RsaLog_*.csv, then run")
-            print("    python tools/udp_debug/rsa_verify_display.py <RsaLog.csv>")
+            print("    python tools/debug/udp_debug/rsa_verify_display.py <RsaLog.csv>")
 
 
 if __name__ == "__main__":

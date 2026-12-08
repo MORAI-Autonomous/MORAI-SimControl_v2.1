@@ -22,17 +22,17 @@ Tables:
 The vehicles must be driven over the network (control source EXTERNAL_AD), with no other client
 sending commands meanwhile. Nothing is saved; the scenario is left stopped in FIXED at 1x.
 
-    python tools/determinism_check.py --vehicles Car_1 Car_2 --stepped --pdt 20 14 10 8 7
-    python tools/determinism_check.py --vehicles Car_1 Car_2 --rtf 1 0 --repeat 2
-    python tools/determinism_check.py --vehicles Car_1 Car_2 --mode variable --repeat 2
+    python tools/measure/determinism_check.py --vehicles Car_1 Car_2 --stepped --pdt 20 14 10 8 7
+    python tools/measure/determinism_check.py --vehicles Car_1 Car_2 --rtf 1 0 --repeat 2
+    python tools/measure/determinism_check.py --vehicles Car_1 Car_2 --mode variable --repeat 2
 
 Record output (MSVM-3141): the interface record files a stepped run writes, compared between two
 builds. Capture once per build under a label, then compare the labels; the file sets per interface
 folder must match (byte identity is reported, not required, since some records carry wall time).
 
-    python tools/determinism_check.py --capture-record before
-    python tools/determinism_check.py --capture-record after
-    python tools/determinism_check.py --compare-record before after
+    python tools/measure/determinism_check.py --capture-record before
+    python tools/measure/determinism_check.py --capture-record after
+    python tools/measure/determinism_check.py --compare-record before after
 
 --pdt sets physics_delta_time_ms (builds before MSVM-3077); the substeps it gives at --fps are shown
 (ceil(tick / pdt)). --substeps sets the physics substep count, on builds that take it.
@@ -55,7 +55,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import transport.protocol_defs as proto                       # noqa: E402
 from transport.proto_client import ProtoCallError, ProtoClient  # noqa: E402
@@ -170,7 +170,7 @@ def run_once(client: ProtoClient, args, base: dict, rtf: float, pdt: Optional[in
     return {"path": path, "rows": read_statelog(path, args.sim_seconds), "wall_s": time.time() - started}
 
 
-RECORD_DIR = Path(__file__).resolve().parents[1] / "measurements" / "record"
+RECORD_DIR = Path(__file__).resolve().parents[2] / "measurements" / "record"
 
 
 def sha256(path: Path) -> str:
@@ -359,7 +359,7 @@ def main() -> int:
         out = Path(args.out)
         if out.parent == Path("."):
             # A bare file name goes to measurements/determinism/ (git-ignored: results differ per PC)
-            out = Path(__file__).resolve().parents[1] / "measurements" / "determinism" / out
+            out = Path(__file__).resolve().parents[2] / "measurements" / "determinism" / out
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
         print(f"written to {out}")

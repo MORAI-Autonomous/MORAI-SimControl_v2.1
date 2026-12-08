@@ -7,8 +7,8 @@ the vehicle goes on the nearest lane, at the point of it nearest to the center: 
 facing along that lane. With --lane N ("put a car in the 1st lane of what I see") it takes the nearest
 lane N outside junctions instead.
 
-    python tools/place_on_lane.py
-    python tools/place_on_lane.py --lane 2 --ahead 15 --model "<vehicle from GetObjectCatalog>"
+    python tools/examples/place_on_lane.py
+    python tools/examples/place_on_lane.py --lane 2 --ahead 15 --model "<vehicle from GetObjectCatalog>"
 
 Needs SCENARIO_MODE_EDIT (or PLAY for this run only) and a map with road data.
 """
@@ -18,7 +18,7 @@ import math
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import transport.protocol_defs as proto                       # noqa: E402
 from transport.proto_client import ProtoCallError, ProtoClient  # noqa: E402

@@ -12,7 +12,7 @@ commit the file.
 Needs a running, logged-in simulator with a suite open; it switches to the editing mode and
 removes everything it creates. The scenario is changed in memory only.
 
-    python tools/export_sensor_defaults.py --project D:/Dev/morai-sim --vehicle gv_car_hdioniq5_2023 --x -670 --y 65
+    python tools/gen/export_sensor_defaults.py --project D:/Dev/morai-sim --vehicle gv_car_hdioniq5_2023 --x -670 --y 65
 
 Each model also records its BP's SVN last-changed revision, so CI can tell when the file is stale.
 
@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import transport.protocol_defs as proto                       # noqa: E402
 from transport.proto_client import ProtoCallError, ProtoClient  # noqa: E402
@@ -119,7 +119,7 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     document = {
         "description": "Default settings of each sensor model (GetObjectCatalog SensorCatalogDetails). "
-                       "Written by SimControl tools/export_sensor_defaults.py; do not edit by hand.",
+                       "Written by SimControl tools/gen/export_sensor_defaults.py; do not edit by hand.",
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "models": dict(sorted(models.items())),
     }
