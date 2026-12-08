@@ -1,0 +1,54 @@
+<?xml version="1.0"?>
+<OpenSCENARIO xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <FileHeader author="Scenario Runner" date="2026-11-11T14:02:51.491Z"
+    description="AutomationTest Ends: stops itself after 3 s of simulation time" revMajor="1" revMinor="4" />
+  <CatalogLocations />
+  <Entities />
+  <ParameterDeclarations />
+  <RoadNetwork>
+    <LogicFile filepath="MGeo" />
+  </RoadNetwork>
+  <Storyboard>
+    <Init>
+      <Actions>
+        <GlobalAction>
+          <EnvironmentAction>
+            <Environment name="Environment">
+              <Weather />
+              <TimeOfDay animation="true" dateTime="2026-11-11T12:30:00.000Z" />
+            </Environment>
+          </EnvironmentAction>
+        </GlobalAction>
+      </Actions>
+    </Init>
+    <Story name="new_story">
+      <Act name="new_act">
+        <StopTrigger />
+        <ManeuverGroup name="new_maneuverGroup" maximumExecutionCount="1">
+          <Actors selectTriggeringEntities="false" />
+        </ManeuverGroup>
+        <StartTrigger>
+          <ConditionGroup>
+            <Condition conditionEdge="none" delay="0" name="true_condition">
+              <ByValueCondition>
+                <SimulationTimeCondition rule="greaterThan" value="0" />
+              </ByValueCondition>
+            </Condition>
+          </ConditionGroup>
+        </StartTrigger>
+      </Act>
+    </Story>
+    <StopTrigger>
+      <ConditionGroup>
+        <Condition conditionEdge="none" delay="0" name="end_after_3s">
+          <ByValueCondition>
+            <SimulationTimeCondition rule="greaterThan" value="3" />
+          </ByValueCondition>
+        </Condition>
+      </ConditionGroup>
+    </StopTrigger>
+  </Storyboard>  
+  <VariableDeclarations>
+    <VariableDeclaration name="moraiMap" value="Virtual TestBed 01" variableType="String" />
+  </VariableDeclarations>
+</OpenSCENARIO>

@@ -1,0 +1,131 @@
+<?xml version="1.0"?>
+<OpenSCENARIO xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <FileHeader author="Scenario Runner" date="2026-12-01T12:00:00.000Z" description="Continuous demo base: the Ego drives north on lane R2" revMajor="1" revMinor="4" />
+  <CatalogLocations />
+  <Entities>
+    <ScenarioObject name="Ego">
+      <Vehicle mass="1800.0" model3d="HD Ioniq6" name="Ego" role="none" vehicleCategory="car">
+        <Axles>
+          <RearAxle maxSteering="0.0" positionX="0.0" positionZ="0.0" trackWidth="0.0" wheelDiameter="0.0" />
+          <FrontAxle maxSteering="0.0" positionX="0.0" positionZ="0.0" trackWidth="0.0" wheelDiameter="0.0" />
+        </Axles>
+        <BoundingBox>
+          <Dimensions height="1.52" length="4.63" width="1.9" />
+          <Center x="1.38" y="0.0" z="0.74" />
+        </BoundingBox>
+        <Performance maxAcceleration="0.0" maxAccelerationRate="0.0" maxDeceleration="0.0" maxDecelerationRate="0.0" maxSpeed="0.0" />
+        <Properties>
+          <Property name="MotionModel" value="Dynamics" />
+          <Property name="ControlSource" value="InternalAI" />
+          <Property name="AgentType" value="Ego" />
+        </Properties>
+      </Vehicle>
+      <ObjectController>
+        <Controller controllerType="all" name="Preset">
+          <Properties>
+            <Property name="name" value="Standard" />
+          </Properties>
+        </Controller>
+      </ObjectController>
+      <ObjectController>
+        <Controller controllerType="longitudinal" name="Longitudinal">
+          <Properties>
+            <Property name="group" value="LongitudinalCarFollowing" />
+            <Property name="model" value="Idm" />
+            <Property name="max_acceleration" value="4.0" />
+            <Property name="comfort_deceleration" value="1.5" />
+            <Property name="min_distance" value="3.0" />
+            <Property name="time_gap" value="1.5" />
+            <Property name="desired_speed" value="8.33" />
+            <Property name="acceleration_exponent" value="4.0" />
+            <Property name="traffic_lights" value="true" />
+          </Properties>
+        </Controller>
+      </ObjectController>
+    </ScenarioObject>
+  </Entities>
+  <ParameterDeclarations />
+  <RoadNetwork>
+    <LogicFile filepath="MGeo" />
+  </RoadNetwork>
+  <Storyboard>
+    <Init>
+      <Actions>
+        <GlobalAction>
+          <EnvironmentAction>
+            <Environment name="Environment">
+              <Weather />
+              <TimeOfDay animation="true" dateTime="2026-12-01T12:30:00.000Z" />
+            </Environment>
+          </EnvironmentAction>
+        </GlobalAction>
+        <Private entityRef="Ego">
+          <PrivateAction>
+            <TeleportAction>
+              <Position>
+                <WorldPosition h="1.570796" p="0" r="0" x="255.7" y="-130.0" z="0.01" />
+              </Position>
+            </TeleportAction>
+          </PrivateAction>
+          <PrivateAction>
+            <LongitudinalAction>
+              <SpeedAction>
+                <SpeedActionDynamics dynamicsDimension="time" dynamicsShape="step" value="0" />
+                <SpeedActionTarget>
+                  <AbsoluteTargetSpeed value="0.0" />
+                </SpeedActionTarget>
+              </SpeedAction>
+            </LongitudinalAction>
+          </PrivateAction>
+        </Private>
+      </Actions>
+    </Init>
+    <Story name="story">
+      <Act name="act">
+        <ManeuverGroup name="MG_Ego" maximumExecutionCount="1">
+          <Actors selectTriggeringEntities="false">
+            <EntityRef entityRef="Ego" />
+          </Actors>
+          <Maneuver name="M_Ego">
+            <Event name="ego_go" maximumExecutionCount="1" priority="override">
+              <Action name="ego_go_action">
+                <PrivateAction>
+            <LongitudinalAction>
+              <SpeedAction>
+                <SpeedActionDynamics dynamicsDimension="time" dynamicsShape="linear" value="2" />
+                <SpeedActionTarget>
+                  <AbsoluteTargetSpeed value="8.33" />
+                </SpeedActionTarget>
+              </SpeedAction>
+            </LongitudinalAction>
+          </PrivateAction>
+              </Action>
+              <StartTrigger>
+                <ConditionGroup>
+                  <Condition name="after_start" delay="0" conditionEdge="rising">
+                    <ByValueCondition>
+                      <SimulationTimeCondition rule="greaterThan" value="0.5" />
+                    </ByValueCondition>
+                  </Condition>
+                </ConditionGroup>
+              </StartTrigger>
+            </Event>
+          </Maneuver>
+        </ManeuverGroup>
+        <StartTrigger>
+          <ConditionGroup>
+            <Condition conditionEdge="none" delay="0" name="act_start">
+              <ByValueCondition>
+                <SimulationTimeCondition rule="greaterThan" value="0" />
+              </ByValueCondition>
+            </Condition>
+          </ConditionGroup>
+        </StartTrigger>
+      </Act>
+    </Story>
+    <StopTrigger />
+  </Storyboard>
+  <VariableDeclarations>
+    <VariableDeclaration name="moraiMap" value="Virtual TestBed 01" variableType="String" />
+  </VariableDeclarations>
+</OpenSCENARIO>

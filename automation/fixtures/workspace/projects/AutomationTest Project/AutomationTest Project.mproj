@@ -1,0 +1,63 @@
+{
+	"versionFormat": "2.0",
+	"versionSimulator": "1.0.0.0.1.1",
+	"scenarios": [
+		{
+			"name": "AutomationTest Scenario",
+			"link": "",
+			"path": "scenarios/AutomationTest Scenario.xosc",
+			"mapping": []
+		},
+		{
+			"name": "Continuous Base",
+			"link": "",
+			"path": "scenarios/Continuous Base.xosc",
+			"mapping": []
+		},
+		{
+			"name": "Continuous CutIn",
+			"link": "",
+			"path": "scenarios/Continuous CutIn.xosc",
+			"mapping": []
+		},
+		{
+			"name": "Continuous Pedestrian",
+			"link": "",
+			"path": "scenarios/Continuous Pedestrian.xosc",
+			"mapping": []
+		},
+		{
+			"name": "AutomationTest Ends",
+			"link": "",
+			"path": "scenarios/AutomationTest Ends.xosc",
+			"mapping": []
+		}
+	],
+	"profile":
+	{
+		"entities": [],
+		"infra sensor": [],
+		"sensor": [],
+		"dynamics": [],
+		"network": []
+	},
+	"preset":
+	{
+		"environment":
+		{
+			"weather":
+			{
+				"name": "SUNNY",
+				"link": "",
+				"path": "preset/environment/weather/SUNNY.json"
+			},
+			"timeOfDay": "PM 12:30"
+		},
+		"agent":
+		{
+			"ground vehicle": [],
+			"pedestrian": [],
+			"miscobject": []
+		}
+	}
+}

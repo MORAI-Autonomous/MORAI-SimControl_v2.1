@@ -100,6 +100,29 @@ specification.
 - [`Docs/AutomationApiReference.md`](https://gitlab.morai.ai/sim-v2/interfaceplugins/-/blob/main/Docs/AutomationApiReference.md):
   every request and response message, field by field
 
+## Automated Tests
+
+`automation/` is a pytest suite that checks the Automation API end to end against a running
+simulator: every API in a few minutes, or sweeps over every map, object model and network
+template. It needs Python 3.8+ with `pytest` and `protobuf` only, not the console's other packages.
+
+```bash
+cd automation
+pip install -r requirements.txt
+python run_all.py                 # quick: every API (default)
+python run_all.py maps            # sweep: every map in the catalog
+python run_all.py full            # quick + all sweeps (can take hours)
+```
+
+Each run writes `results/<date-time>_<profile>/report.html` and `junit.xml`. The test suite it
+opens is copied from `automation/fixtures/` into that folder first. If the simulator runs on
+another PC, copy `fixtures/workspace/` there and pass `--suite <path to AutomationTest.msuite>`
+with `--host`. Profiles, options and the list of tests: [automation/README.md](automation/README.md)
+and [automation/TESTS.md](automation/TESTS.md).
+
+`automation/` is a copy of the simulator's own test suite and is replaced as a whole on each
+update: change the tests there, not here.
+
 ## Tools
 
 Scripts under `tools/` run against a running simulator. The checks print one `OK`
@@ -202,6 +225,7 @@ src/transport/proto_client.py    Automation API client (schema from the simulato
 src/receivers/                   UDP receivers
 src/panels/                      DearPyGUI panels
 src/runners/                     Long-running control features
+automation/                      Automated API tests (pytest), synced from the simulator
 tools/                           API checks, examples, debugging scripts
 config/                          Local runtime state
 ```

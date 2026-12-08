@@ -1,0 +1,38 @@
+{
+	"versionFormat": "2.0",
+	"versionSimulator": "1.0.0.0.1.1",
+	"projects": [
+		{
+			"name": "AutomationTest Project",
+			"link": "",
+			"path": "projects/AutomationTest Project/AutomationTest Project.mproj"
+		}
+	],
+	"profile":
+	{
+		"sut": null,
+		"sensor": [],
+		"dynamics": [],
+		"network": [],
+		"execution":
+		{
+			"timestep":
+			{
+				"name": "Variable",
+				"link": "",
+				"path": "profile/execution/timestep/Variable.json"
+			}
+		}
+	},
+	"preset":
+	{
+		"agent":
+		{
+			"ground vehicle": [],
+			"pedestrian": [],
+			"miscobject": []
+		}
+	},
+	"verdicts": [],
+	"results": []
+}

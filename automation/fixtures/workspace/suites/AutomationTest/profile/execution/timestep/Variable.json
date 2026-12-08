@@ -1,0 +1,33 @@
+{
+	"versionFormat": "2.0",
+	"versionSimulator": "1.0.0.0.1.1",
+	"timeMode": "Variable",
+	"userControl": false,
+	"linked": true,
+	"fixed":
+	{
+		"targetFps": 50,
+		"physicsDeltaTimeMs": 10,
+		"rtf": 1,
+		"targetRtf": 1,
+		"physicsSubsteps": 0
+	},
+	"variable":
+	{
+		"targetFps": 50,
+		"physicsDeltaTimeMs": 10,
+		"physicsSubsteps": 0
+	},
+	"flow":
+	{
+		"bEnabled": false,
+		"precisionRadius": 50,
+		"releaseRadius": 70,
+		"holdTime": 2,
+		"maxPrecisionVehicles": 15,
+		"overlapResolveTime": 3,
+		"bRemoveStuckVehicles": false,
+		"stuckTime": 60
+	},
+	"instanceName": "Variable"
+}

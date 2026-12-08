@@ -1,0 +1,244 @@
+<?xml version="1.0"?>
+<OpenSCENARIO xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <FileHeader author="Scenario Runner" date="2026-12-01T12:00:00.000Z" description="Continuous demo: a car cuts in from lane R3 in front of the Ego" revMajor="1" revMinor="4" />
+  <CatalogLocations />
+  <Entities>
+    <ScenarioObject name="Ego">
+      <Vehicle mass="1800.0" model3d="HD Ioniq6" name="Ego" role="none" vehicleCategory="car">
+        <Axles>
+          <RearAxle maxSteering="0.0" positionX="0.0" positionZ="0.0" trackWidth="0.0" wheelDiameter="0.0" />
+          <FrontAxle maxSteering="0.0" positionX="0.0" positionZ="0.0" trackWidth="0.0" wheelDiameter="0.0" />
+        </Axles>
+        <BoundingBox>
+          <Dimensions height="1.52" length="4.63" width="1.9" />
+          <Center x="1.38" y="0.0" z="0.74" />
+        </BoundingBox>
+        <Performance maxAcceleration="0.0" maxAccelerationRate="0.0" maxDeceleration="0.0" maxDecelerationRate="0.0" maxSpeed="0.0" />
+        <Properties>
+          <Property name="MotionModel" value="Dynamics" />
+          <Property name="ControlSource" value="InternalAI" />
+          <Property name="AgentType" value="Ego" />
+        </Properties>
+      </Vehicle>
+      <ObjectController>
+        <Controller controllerType="all" name="Preset">
+          <Properties>
+            <Property name="name" value="Standard" />
+          </Properties>
+        </Controller>
+      </ObjectController>
+      <ObjectController>
+        <Controller controllerType="longitudinal" name="Longitudinal">
+          <Properties>
+            <Property name="group" value="LongitudinalCarFollowing" />
+            <Property name="model" value="Idm" />
+            <Property name="max_acceleration" value="4.0" />
+            <Property name="comfort_deceleration" value="1.5" />
+            <Property name="min_distance" value="3.0" />
+            <Property name="time_gap" value="1.5" />
+            <Property name="desired_speed" value="8.33" />
+            <Property name="acceleration_exponent" value="4.0" />
+            <Property name="traffic_lights" value="true" />
+          </Properties>
+        </Controller>
+      </ObjectController>
+    </ScenarioObject>
+    <ScenarioObject name="NPC_CutIn">
+      <Vehicle mass="1800.0" model3d="KA Niro Hev" name="NPC_CutIn" role="none" vehicleCategory="car">
+        <Axles>
+          <RearAxle maxSteering="0.0" positionX="0.0" positionZ="0.0" trackWidth="0.0" wheelDiameter="0.0" />
+          <FrontAxle maxSteering="0.0" positionX="0.0" positionZ="0.0" trackWidth="0.0" wheelDiameter="0.0" />
+        </Axles>
+        <BoundingBox>
+          <Dimensions height="1.52" length="4.63" width="1.9" />
+          <Center x="1.38" y="0.0" z="0.74" />
+        </BoundingBox>
+        <Performance maxAcceleration="0.0" maxAccelerationRate="0.0" maxDeceleration="0.0" maxDecelerationRate="0.0" maxSpeed="0.0" />
+        <Properties>
+          <Property name="MotionModel" value="Dynamics" />
+          <Property name="ControlSource" value="InternalAI" />
+        </Properties>
+      </Vehicle>
+      <ObjectController>
+        <Controller controllerType="all" name="Preset">
+          <Properties>
+            <Property name="name" value="Standard" />
+          </Properties>
+        </Controller>
+      </ObjectController>
+      <ObjectController>
+        <Controller controllerType="longitudinal" name="Longitudinal">
+          <Properties>
+            <Property name="group" value="LongitudinalCarFollowing" />
+            <Property name="model" value="Idm" />
+            <Property name="max_acceleration" value="4.0" />
+            <Property name="comfort_deceleration" value="1.5" />
+            <Property name="min_distance" value="3.0" />
+            <Property name="time_gap" value="1.5" />
+            <Property name="desired_speed" value="12.0" />
+            <Property name="acceleration_exponent" value="4.0" />
+            <Property name="traffic_lights" value="true" />
+          </Properties>
+        </Controller>
+      </ObjectController>
+    </ScenarioObject>
+  </Entities>
+  <ParameterDeclarations />
+  <RoadNetwork>
+    <LogicFile filepath="MGeo" />
+  </RoadNetwork>
+  <Storyboard>
+    <Init>
+      <Actions>
+        <Private entityRef="Ego">
+          <PrivateAction>
+            <TeleportAction>
+              <Position>
+                <WorldPosition h="1.570796" p="0" r="0" x="255.7" y="-130.0" z="0.01" />
+              </Position>
+            </TeleportAction>
+          </PrivateAction>
+          
+        </Private>
+        <Private entityRef="NPC_CutIn">
+          <PrivateAction>
+            <TeleportAction>
+              <Position>
+                <WorldPosition h="1.570796" p="0" r="0" x="259.3" y="0.0" z="0.01" />
+              </Position>
+            </TeleportAction>
+          </PrivateAction>
+          <PrivateAction>
+            <LongitudinalAction>
+              <SpeedAction>
+                <SpeedActionDynamics dynamicsDimension="time" dynamicsShape="step" value="0" />
+                <SpeedActionTarget>
+                  <AbsoluteTargetSpeed value="0.0" />
+                </SpeedActionTarget>
+              </SpeedAction>
+            </LongitudinalAction>
+          </PrivateAction>
+        </Private>
+      </Actions>
+    </Init>
+    <Story name="story">
+      <Act name="act">
+        <ManeuverGroup name="MG_NPC_CutIn" maximumExecutionCount="1">
+          <Actors selectTriggeringEntities="false">
+            <EntityRef entityRef="NPC_CutIn" />
+          </Actors>
+          <Maneuver name="M_NPC_CutIn">
+            <Event name="npc_go" maximumExecutionCount="1" priority="override">
+              <Action name="npc_go_action">
+                <PrivateAction>
+            <LongitudinalAction>
+              <SpeedAction>
+                <SpeedActionDynamics dynamicsDimension="time" dynamicsShape="linear" value="3" />
+                <SpeedActionTarget>
+                  <AbsoluteTargetSpeed value="6.0" />
+                </SpeedActionTarget>
+              </SpeedAction>
+            </LongitudinalAction>
+          </PrivateAction>
+              </Action>
+              <StartTrigger>
+                <ConditionGroup>
+                  <Condition name="ego_within_start" delay="0" conditionEdge="rising">
+                    <ByEntityCondition>
+                      <TriggeringEntities triggeringEntitiesRule="any">
+                        <EntityRef entityRef="Ego" />
+                      </TriggeringEntities>
+                      <EntityCondition>
+                        <DistanceCondition coordinateSystem="entity" freespace="true" relativeDistanceType="euclidianDistance" rule="lessThan" value="60.0">
+                          <Position>
+                            <RelativeObjectPosition dx="0" dy="0" dz="0" entityRef="NPC_CutIn" />
+                          </Position>
+                        </DistanceCondition>
+                      </EntityCondition>
+                    </ByEntityCondition>
+                  </Condition>
+                </ConditionGroup>
+              </StartTrigger>
+            </Event>
+            <Event name="npc_cut_in" maximumExecutionCount="1" priority="parallel">
+              <Action name="npc_cut_in_action">
+                <PrivateAction>
+                  <LateralAction>
+                    <LaneChangeAction targetLaneOffset="0">
+                      <LaneChangeActionDynamics dynamicsDimension="time" dynamicsShape="sinusoidal" value="2.5" />
+                      <LaneChangeTarget>
+                        <RelativeTargetLane entityRef="NPC_CutIn" value="1" />
+                      </LaneChangeTarget>
+                    </LaneChangeAction>
+                  </LateralAction>
+                </PrivateAction>
+              </Action>
+              <StartTrigger>
+                <ConditionGroup>
+                  <Condition name="ego_within_cut" delay="0" conditionEdge="rising">
+                    <ByEntityCondition>
+                      <TriggeringEntities triggeringEntitiesRule="any">
+                        <EntityRef entityRef="Ego" />
+                      </TriggeringEntities>
+                      <EntityCondition>
+                        <DistanceCondition coordinateSystem="entity" freespace="true" relativeDistanceType="euclidianDistance" rule="lessThan" value="15.0">
+                          <Position>
+                            <RelativeObjectPosition dx="0" dy="0" dz="0" entityRef="NPC_CutIn" />
+                          </Position>
+                        </DistanceCondition>
+                      </EntityCondition>
+                    </ByEntityCondition>
+                  </Condition>
+                </ConditionGroup>
+              </StartTrigger>
+            </Event>
+            <Event name="npc_leave" maximumExecutionCount="1" priority="parallel">
+              <Action name="npc_leave_action">
+                <PrivateAction>
+            <LongitudinalAction>
+              <SpeedAction>
+                <SpeedActionDynamics dynamicsDimension="time" dynamicsShape="linear" value="3" />
+                <SpeedActionTarget>
+                  <AbsoluteTargetSpeed value="12.0" />
+                </SpeedActionTarget>
+              </SpeedAction>
+            </LongitudinalAction>
+          </PrivateAction>
+              </Action>
+              <StartTrigger>
+                <ConditionGroup>
+                  <Condition name="after_cut_in" delay="5.5" conditionEdge="none">
+                    <ByValueCondition>
+                      <StoryboardElementStateCondition storyboardElementRef="npc_cut_in_action" storyboardElementType="action" state="runningState" />
+                    </ByValueCondition>
+                  </Condition>
+                </ConditionGroup>
+              </StartTrigger>
+            </Event>
+          </Maneuver>
+        </ManeuverGroup>
+        <StartTrigger>
+          <ConditionGroup>
+            <Condition conditionEdge="none" delay="0" name="act_start">
+              <ByValueCondition>
+                <SimulationTimeCondition rule="greaterThan" value="0" />
+              </ByValueCondition>
+            </Condition>
+          </ConditionGroup>
+        </StartTrigger>
+      </Act>
+    </Story>
+    <StopTrigger>
+      <ConditionGroup>
+        <Condition name="end_after_90s" delay="0" conditionEdge="none">
+          <ByValueCondition>
+            <SimulationTimeCondition rule="greaterThan" value="90.0" />
+          </ByValueCondition>
+        </Condition>
+      </ConditionGroup>
+    </StopTrigger>
+  </Storyboard>
+  <VariableDeclarations>
+    <VariableDeclaration name="moraiMap" value="Virtual TestBed 01" variableType="String" />
+  </VariableDeclarations>
+</OpenSCENARIO>
