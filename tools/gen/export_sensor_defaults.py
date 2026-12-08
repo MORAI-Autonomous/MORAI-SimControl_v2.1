@@ -12,7 +12,7 @@ commit the file.
 Needs a running, logged-in simulator with a suite open; it switches to the editing mode and
 removes everything it creates. The scenario is changed in memory only.
 
-    python tools/gen/export_sensor_defaults.py --project D:/Dev/morai-sim --vehicle gv_car_hdioniq5_2023 --x -670 --y 65
+    python tools/gen/export_sensor_defaults.py --project <simulator project> --vehicle gv_car_hdioniq5_2023 --x -670 --y 65
 
 Each model also records its BP's SVN last-changed revision, so CI can tell when the file is stale.
 

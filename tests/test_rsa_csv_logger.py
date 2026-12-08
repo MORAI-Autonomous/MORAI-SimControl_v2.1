@@ -11,7 +11,7 @@ UDP_DEBUG_DIR = ROOT / "tools" / "debug" / "udp_debug"
 if str(UDP_DEBUG_DIR) not in sys.path:
     sys.path.insert(0, str(UDP_DEBUG_DIR))
 
-from molit8_parser_rsa import FileLogger, Packet, Payload
+from rsa_parser import FileLogger, Packet, Payload
 
 
 class RsaCsvLoggerTests(unittest.TestCase):

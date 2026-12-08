@@ -23,8 +23,8 @@ Path style:
         --stage-root as if that folder were RDOP's /nas (output folder, --macro-file copy) and
         checks the reported result there. Point the simulator's Rdop.NasRoot at the same folder
         to test its path mapping end to end, e.g. with a NAS share:
-          python rdop_mock_server.py --stage-root //10.100.100.5/log_storage/rdop_test --macro-file D:/x.anmroutes
-          (simulator console) Rdop.NasRoot \\10.100.100.5\log_storage\rdop_test
+          python rdop_mock_server.py --stage-root //<nas>/<share>/rdop_test --macro-file D:/x.anmroutes
+          (simulator console) Rdop.NasRoot \\<nas>\<share>\rdop_test
 
 Python 3.7+, standard library only.
 
