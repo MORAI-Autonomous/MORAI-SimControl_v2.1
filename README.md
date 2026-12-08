@@ -125,11 +125,14 @@ of each script says what it needs (logged in, a map open, the editing mode, ...)
 | `road_info_check.py` | Lanes and junctions around a point, lane connections | `python tools/road_info_check.py` |
 | `legacy_regression.py` | The 21 legacy TCP opcodes | `python tools/legacy_regression.py` |
 | `rtf_check.py` | Real-time factor reached per target FPS and factor | `python tools/rtf_check.py --fps 20 25 --rtf 1 2 0 --out <name>.md` |
-| `determinism_check.py` | Repeated runs compared bit for bit (statelogs) | `python tools/determinism_check.py --vehicles Car_1 Car_2 --repeat 2 --out <name>.md` |
+| `determinism_check.py` | Repeated runs compared bit for bit (statelogs); `--capture-record` / `--compare-record` compare a stepped run's interface record between two builds | `python tools/determinism_check.py --vehicles Car_1 Car_2 --repeat 2 --out <name>.md` |
 | `h264_check.py` | H.264 camera output (Camera H264 template over UDP), decoded with PyAV | `python tools/h264_check.py --port <port> --show` |
 
 `rtf_check.py` and `determinism_check.py` measure, so their results depend on the PC. Given a bare
 file name, `--out` writes to `measurements/rtf/` or `measurements/determinism/`, which git ignores.
+`--capture-record <label>` keeps its copy under `measurements/record/<label>/`. `determinism_check.py` finds the
+simulator's logs through `--log-root` or the `MORAI_SIM_LOG_ROOT` environment variable (several folders
+separated by `;` on Windows, `:` elsewhere): `SimulationLogs` under the folder the simulator was started from.
 
 `entity_pose_check.py` (`--vehicle <model> --x <x> --y <y>`) does not judge: it
 prints how the simulator applies a given pose (`SEEN` lines), for the specification.
