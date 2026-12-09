@@ -1,7 +1,7 @@
 # Automation API 테스트
 
 실행 중인 시뮬레이터에 Automation API(TCP)를 호출해 기능 단위로 확인하는 테스트입니다. 대상 API 는
-[`../Docs/AutomationApi.md`](../Docs/AutomationApi.md) 에 설명되어 있습니다. API 를 바꿀 때 명세와
+[Automation API](../README.md#automation-api) 에 설명되어 있습니다. API 를 바꿀 때 명세와
 테스트를 한 MR 로 함께 고칠 수 있도록 같은 저장소에 둡니다(MSVM-3116).
 
 어떤 테스트가 무엇을 확인하는지는 [TESTS.md](TESTS.md) 에 영역별로 정리되어 있습니다. 테스트를 추가·수정하면

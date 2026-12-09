@@ -241,7 +241,9 @@ config/                          Local runtime state
 ## Documentation
 
 - [`docs/architecture.md`](docs/architecture.md): Application structure and integration patterns
+- [`docs/code-review-graph.md`](docs/code-review-graph.md): Module boundaries and runtime data flow, for reviews
 - [`docs/camera-sensor.md`](docs/camera-sensor.md): Camera and depth rendering notes
+- [`docs/dearpygui.md`](docs/dearpygui.md): DearPyGUI rules (tabs, textures, dynamic UI)
 - [`docs/lockstep-network-latency.md`](docs/lockstep-network-latency.md): FixedStep timing and save-mode protocol notes
 - [`docs/tcp-interface-checklist.md`](docs/tcp-interface-checklist.md): TCP API change checklist
 - [`docs/workflow.md`](docs/workflow.md): Development workflow and recurring rules
@@ -252,12 +254,12 @@ Offline, no simulator needed:
 
 ```bash
 python tools/gen/gen_tcp_docs.py --check
-python -m unittest tests.test_tcp_payloads tests.test_scenario_control
+python -m pytest tests
 python -m compileall -q morai_interface_console.py simulation_control.py cli sitecustomize.py src tools tests
 ```
 
-Against a running simulator: the [API checks](#api-checks) for the APIs a change
-touches; each ends with `all OK`.
+Against a running simulator: the [automated tests](#automated-tests)
+(`python automation/run_all.py`).
 
 Runtime state under `config/`, debug captures, editor settings, and local
 AI/MCP tool files are intentionally ignored by Git.
