@@ -27,8 +27,8 @@ _OBJECTS = "objects"
 _DETECTIONS = "detections"
 _STREAM_ORDER = (_OBJECTS, _DETECTIONS)
 _TEMPLATES = {
-    _OBJECTS: "ARS540RadarObjectList.tmpl",
-    _DETECTIONS: "ARS540RadarDetectionList.tmpl",
+    _OBJECTS: "RadarObjectList.tmpl",
+    _DETECTIONS: "RadarDetectionList.tmpl",
 }
 _DEFAULT_PORTS = {
     _OBJECTS: 9091,
@@ -69,7 +69,7 @@ _detection_view: dict = {"detections": [], "plot_x": [], "plot_y": [], "plot_z":
 
 def build(parent) -> None:
     with dpg.group(parent=parent):
-        _section("ARS540 UDP STREAMS")
+        _section("RADAR UDP STREAMS")
         dpg.add_text(
             "Configure the simulator Object List and Detection List templates "
             "to send to the ports below.",
@@ -151,7 +151,7 @@ def stop() -> None:
 
 def _build_top_view() -> None:
     dpg.add_text(
-        "Waiting for ARS540 Radar Object List packets...",
+        "Waiting for Radar Object List packets...",
         tag=_tag(_OBJECTS, "summary"),
         color=(190, 190, 195, 255),
     )
@@ -194,7 +194,7 @@ def _build_top_view() -> None:
 
 def _build_detection_top_view() -> None:
     dpg.add_text(
-        "Waiting for ARS540 Radar Detection List packets...",
+        "Waiting for Radar Detection List packets...",
         tag=_tag(_DETECTIONS, "summary"),
         color=(190, 190, 195, 255),
     )

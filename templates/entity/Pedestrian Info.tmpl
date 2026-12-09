@@ -1,0 +1,80 @@
+{
+	"version": "1.0.0-alpha",
+	"messageTemplate":
+	{
+		"name": "Pedestrian Info",
+		"messageCategory": "Entity",
+		"isControl": false,
+		"isSensor": false,
+		"description": "",
+		"segmentList": [
+			{
+				"type": "FIELDS",
+				"relationName": "PedestrianEntity",
+				"fieldList": [
+					{
+						"name": "seconds",
+						"relationName": "PedestrianEntity",
+						"variableName": "time_stamp.seconds",
+						"variableType": "INT64"
+					},
+					{
+						"name": "nanos",
+						"relationName": "PedestrianEntity",
+						"variableName": "time_stamp.nanos",
+						"variableType": "INT32"
+					},
+					{
+						"name": "id",
+						"relationName": "PedestrianEntity",
+						"variableName": "id",
+						"variableType": "STRING",
+						"length": 24
+					},
+					{
+						"name": "pedestrian_type",
+						"relationName": "PedestrianEntity",
+						"variableName": "pedestrian_type",
+						"variableType": "ENUM"
+					},
+					{
+						"name": "x",
+						"relationName": "PedestrianEntity",
+						"variableName": "transform.location.x",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "y",
+						"relationName": "PedestrianEntity",
+						"variableName": "transform.location.y",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "z",
+						"relationName": "PedestrianEntity",
+						"variableName": "transform.location.z",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "x",
+						"relationName": "PedestrianEntity",
+						"variableName": "transform.rotation.x",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "y",
+						"relationName": "PedestrianEntity",
+						"variableName": "transform.rotation.y",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "z",
+						"relationName": "PedestrianEntity",
+						"variableName": "transform.rotation.z",
+						"variableType": "FLOAT"
+					}
+				]
+			}
+		]
+	}
+}

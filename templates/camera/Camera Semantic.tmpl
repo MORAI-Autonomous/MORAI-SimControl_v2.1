@@ -5,7 +5,7 @@
 		"name": "Camera Semantic",
 		"messageCategory": "Sensor",
 		"isControl": false,
-		"isSensor": false,
+		"isSensor": true,
 		"description": "",
 		"segmentList": [
 			{
@@ -28,7 +28,8 @@
 						"name": "image_data",
 						"relationName": "CameraEntity",
 						"variableName": "camera_attributes.semantic.image_data",
-						"variableType": "BYTES"
+						"variableType": "BYTES",
+						"fieldOutputFormat": "BGRA8"
 					}
 				]
 			}
