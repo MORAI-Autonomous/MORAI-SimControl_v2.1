@@ -11,8 +11,8 @@ import utils.ui_queue as ui_queue
 import panels.log as log
 from utils.project_paths import ROOT_DIR
 
-# assets/file_playback_sample.csv is an example of the CSV format; the file dialog opens there.
-_EXAMPLE_DIR = os.path.join(ROOT_DIR, "assets")
+# examples/file_playback_sample.csv is an example of the CSV format; the file dialog opens there.
+_EXAMPLE_DIR = os.path.join(ROOT_DIR, "examples")
 
 _STATE_FILE = os.path.join(
     str(ROOT_DIR),
