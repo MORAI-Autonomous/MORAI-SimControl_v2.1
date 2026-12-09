@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional
 import pytest
 
 from conftest import DEFAULT_PROJECT, DEFAULT_SCENARIO, DEFAULT_SUITE, set_mode
+from common import sim_log
 from common.helpers import expect_error, play_for, stop_scenario, transform
 
 # Synced to the public SimControl repository (tools/sync_to_simcontrol.py).
@@ -98,8 +99,9 @@ def log_dirs(request) -> List[str]:
     """Where the simulator may write its recordings: --logs-dir, then the usual places (the launch
     folder of an editor or a packaged build)."""
     dirs = list(request.config.option.logs_dir or [])
-    project = Path(__file__).resolve().parents[6]
-    dirs += [str(project / "SimulationLogs"), str(project.parent / "SimulationLogs")]
+    project = sim_log.project_root()
+    if project:
+        dirs += [str(project / "SimulationLogs"), str(project.parent / "SimulationLogs")]
     dirs += glob.glob("C:/Program Files/Epic Games/UE_*/SimulationLogs")
     return [d for d in dirs if os.path.isdir(d)]
 

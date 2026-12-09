@@ -20,7 +20,7 @@ Python 3.8 이상과 `requirements.txt`(pytest, protobuf)가 필요합니다. �
 권장합니다. 빠진 패키지가 있으면 `run_all.py` 가 설치 명령을 출력하고 멈춥니다.
 
 ```bash
-python -m venv .venv                    # 처음 한 번 (Windows: .venv\Scriptsctivate, Linux: source .venv/bin/activate)
+python -m venv .venv                    # 처음 한 번 (Windows: .venv\Scripts\activate, Linux: source .venv/bin/activate)
 pip install -r requirements.txt
 python run_all.py                       # quick 프로필 (아래 참고)
 python run_all.py quick suites/time_mode     # 스위트 하나만
