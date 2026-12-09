@@ -24,13 +24,6 @@ The repository also includes:
 | **MORAI Interface Console** | Full TCP/UDP interface testing, monitoring, control, sensors, and driving examples | `python morai_interface_console.py` |
 | **MORAI Simulation Control** | Lightweight simulator and scenario control | `python simulation_control.py` |
 
-Optional command-line entry points are kept under `cli/`.
-
-```bash
-python cli/morai_interface_console_cli.py
-python cli/simulation_control_cli.py
-```
-
 ## Requirements
 
 - Windows 10/11 or Linux
@@ -124,6 +117,9 @@ another PC, copy `fixtures/workspace/` there and pass `--suite <path to Automati
 with `--host`. Profiles, options and the list of tests: [automation/README.md](automation/README.md)
 and [automation/TESTS.md](automation/TESTS.md).
 
+For an example workspace (suite, project and scenarios) in the current format, see
+[`automation/fixtures/workspace/`](automation/fixtures/workspace/).
+
 `automation/` is a copy of the simulator's own test suite and is replaced as a whole on each
 update: change the tests there, not here.
 
@@ -197,7 +193,7 @@ under the folder the simulator was started from.
 - `Camera Sensor`: Visualize RGB, Depth, Semantic, Instance, and BBox streams.
 - `Lane Control`: Run camera-based lane following.
 - `Path Follow`: Run path-follow autonomous driving.
-- `File Playback`: Replay manual-control CSV data.
+- `File Playback`: Replay manual-control CSV data: `Time [sec]`, `Acc [0~1]`, `Brk [0~1]`, `SWA [deg]` per row (example: `examples/file_playback_sample.csv`, where the file dialog opens).
 - `Transform Playback`: Replay transform-control CSV data.
 
 ## Simulation Control Features
@@ -225,7 +221,6 @@ resolved by file name so panels do not need to know their exact subfolder.
 ```text
 morai_interface_console.py       Full GUI entry point
 simulation_control.py            Lightweight GUI entry point
-cli/                             Optional command-line entry points
 src/morai_interface_console_main.py
 src/simulation_control_gui_main.py
 src/transport/                   TCP protocol and transport
@@ -235,13 +230,16 @@ src/panels/                      DearPyGUI panels
 src/runners/                     Long-running control features
 automation/                      Automated API tests (pytest), synced from the simulator
 tools/                           Measurement, regression, debugging, examples, generators
+examples/                        Input file examples for the console panels
 config/                          Local runtime state
 ```
 
 ## Documentation
 
 - [`docs/architecture.md`](docs/architecture.md): Application structure and integration patterns
+- [`docs/code-review-graph.md`](docs/code-review-graph.md): Module boundaries and runtime data flow, for reviews
 - [`docs/camera-sensor.md`](docs/camera-sensor.md): Camera and depth rendering notes
+- [`docs/dearpygui.md`](docs/dearpygui.md): DearPyGUI rules (tabs, textures, dynamic UI)
 - [`docs/lockstep-network-latency.md`](docs/lockstep-network-latency.md): FixedStep timing and save-mode protocol notes
 - [`docs/tcp-interface-checklist.md`](docs/tcp-interface-checklist.md): TCP API change checklist
 - [`docs/workflow.md`](docs/workflow.md): Development workflow and recurring rules
@@ -252,12 +250,12 @@ Offline, no simulator needed:
 
 ```bash
 python tools/gen/gen_tcp_docs.py --check
-python -m unittest tests.test_tcp_payloads tests.test_scenario_control
-python -m compileall -q morai_interface_console.py simulation_control.py cli sitecustomize.py src tools tests
+python -m pytest tests
+python -m compileall -q morai_interface_console.py simulation_control.py sitecustomize.py src tools tests
 ```
 
-Against a running simulator: the [API checks](#api-checks) for the APIs a change
-touches; each ends with `all OK`.
+Against a running simulator: the [automated tests](#automated-tests)
+(`python automation/run_all.py`).
 
 Runtime state under `config/`, debug captures, editor settings, and local
 AI/MCP tool files are intentionally ignored by Git.

@@ -1,10 +1,10 @@
 {
     "version": "1.0.0-alpha",
     "messageTemplate": {
-        "name": "ARS540 Radar Object List",
+        "name": "Radar Object List",
         "isControl": false,
         "isSensor": true,
-        "description": "UDP radar object list from the ARS540 radar sensor.",
+        "description": "UDP radar object list from a radar sensor.",
         "segmentList": [
             {
                 "type": "FIELDS",
@@ -39,12 +39,13 @@
                         "name": "object_id",
                         "relationName": "RadarEntity",
                         "variableName": "object_id",
-                        "variableType": "UINT32"
+                        "variableType": "BYTES",
+                        "length": 16
                     },
                     {
-                        "name": "classification_color_hash_rgba",
+                        "name": "semantic_class_id",
                         "relationName": "RadarEntity",
-                        "variableName": "classification_color_hash_rgba",
+                        "variableName": "semantic_class_id",
                         "variableType": "UINT32"
                     },
                     {

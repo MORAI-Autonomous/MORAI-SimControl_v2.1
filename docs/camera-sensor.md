@@ -29,7 +29,7 @@ Camera templates are stored under `templates/camera/`.
 - `Camera RGB.tmpl`
 - `Camera Depth.tmpl`
 - `Camera Semantic.tmpl`
-- `Instance Cam.tmpl`
+- `Camera Instance.tmpl`
 - `Camera With 2D_3D Bounding Box.tmpl`
 
 The panel resolves templates by file name through `utils.template_paths`, so the UI does not depend on the physical subfolder.
@@ -170,7 +170,7 @@ Supported paths:
 Current status:
 
 - `Camera Semantic.tmpl` receive/render verified
-- `Instance Cam.tmpl` receive/render verified
+- `Camera Instance.tmpl` receive/render verified
 
 ## Current Completion Status
 

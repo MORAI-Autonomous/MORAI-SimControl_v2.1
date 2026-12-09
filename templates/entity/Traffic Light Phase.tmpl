@@ -1,0 +1,81 @@
+{
+	"version": "1.0.0-alpha",
+	"messageTemplate": {
+		"name": "Traffic Light Phase",
+		"messageCategory": "Entity",
+		"isControl": false,
+		"isSensor": false,
+		"description": "Every intersection controller of the map, one entry each: its phase table version, the current phase and the seconds elapsed in it and left. The phase tables are written apart (TrafficLight_Phases.jsonl).",
+		"segmentList": [
+			{
+				"type": "FIELDS",
+				"relationName": "TrafficLightPhaseEntity",
+				"fieldList": [
+					{
+						"name": "seconds",
+						"relationName": "TrafficLightPhaseEntity",
+						"variableName": "time_stamp.seconds",
+						"variableType": "INT64"
+					},
+					{
+						"name": "nanos",
+						"relationName": "TrafficLightPhaseEntity",
+						"variableName": "time_stamp.nanos",
+						"variableType": "INT32"
+					},
+					{
+						"name": "intersection_count",
+						"relationName": "TrafficLightPhaseEntity",
+						"variableName": "intersection_count",
+						"variableType": "INT32"
+					}
+				]
+			},
+			{
+				"type": "REPEAT",
+				"relationName": "TrafficLightPhaseEntity",
+				"repeatFieldName": "intersections",
+				"fieldList": [
+					{
+						"name": "intersection_idx",
+						"relationName": "TrafficLightPhaseEntity",
+						"variableName": "intersection_idx",
+						"variableType": "STRING",
+						"length": 32
+					},
+					{
+						"name": "table_version",
+						"relationName": "TrafficLightPhaseEntity",
+						"variableName": "table_version",
+						"variableType": "UINT32"
+					},
+					{
+						"name": "phase_idx",
+						"relationName": "TrafficLightPhaseEntity",
+						"variableName": "phase_idx",
+						"variableType": "STRING",
+						"length": 16
+					},
+					{
+						"name": "phase_index",
+						"relationName": "TrafficLightPhaseEntity",
+						"variableName": "phase_index",
+						"variableType": "INT32"
+					},
+					{
+						"name": "elapsed",
+						"relationName": "TrafficLightPhaseEntity",
+						"variableName": "elapsed",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "remaining",
+						"relationName": "TrafficLightPhaseEntity",
+						"variableName": "remaining",
+						"variableType": "FLOAT"
+					}
+				]
+			}
+		]
+	}
+}

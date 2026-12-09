@@ -11,6 +11,9 @@ import utils.ui_queue as ui_queue
 import panels.log as log
 from utils.project_paths import ROOT_DIR
 
+# examples/file_playback_sample.csv is an example of the CSV format; the file dialog opens there.
+_EXAMPLE_DIR = os.path.join(ROOT_DIR, "examples")
+
 _STATE_FILE = os.path.join(
     str(ROOT_DIR),
     "config", "fp_state.json"
@@ -86,6 +89,7 @@ def _browse_file() -> None:
         root.attributes("-topmost", True)
         path = filedialog.askopenfilename(
             title="Select CMD CSV File",
+            initialdir=_EXAMPLE_DIR,
             filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
         )
         root.destroy()

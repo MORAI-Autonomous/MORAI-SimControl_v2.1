@@ -1,0 +1,92 @@
+{
+	"version": "1.0.0-alpha",
+	"messageTemplate":
+	{
+		"name": "Obstacle Info",
+		"messageCategory": "Entity",
+		"isControl": false,
+		"isSensor": false,
+		"description": "",
+		"segmentList": [
+			{
+				"type": "FIELDS",
+				"relationName": "ObstacleEntity",
+				"fieldList": [
+					{
+						"name": "seconds",
+						"relationName": "ObstacleEntity",
+						"variableName": "time_stamp.seconds",
+						"variableType": "INT64"
+					},
+					{
+						"name": "nanos",
+						"relationName": "ObstacleEntity",
+						"variableName": "time_stamp.nanos",
+						"variableType": "INT32"
+					},
+					{
+						"name": "id",
+						"relationName": "ObstacleEntity",
+						"variableName": "id",
+						"variableType": "STRING",
+						"length": 24
+					},
+					{
+						"name": "obstacle_type",
+						"relationName": "ObstacleEntity",
+						"variableName": "obstacle_type",
+						"variableType": "ENUM"
+					},
+					{
+						"name": "x",
+						"relationName": "ObstacleEntity",
+						"variableName": "transform.location.x",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "y",
+						"relationName": "ObstacleEntity",
+						"variableName": "transform.location.y",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "z",
+						"relationName": "ObstacleEntity",
+						"variableName": "transform.location.z",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "x",
+						"relationName": "ObstacleEntity",
+						"variableName": "transform.rotation.x",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "y",
+						"relationName": "ObstacleEntity",
+						"variableName": "transform.rotation.y",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "z",
+						"relationName": "ObstacleEntity",
+						"variableName": "transform.rotation.z",
+						"variableType": "FLOAT"
+					},
+					{
+						"name": "x",
+						"relationName": "ObstacleEntity",
+						"variableName": "size.x",
+						"variableType": "UINT32"
+					},
+					{
+						"name": "y",
+						"relationName": "ObstacleEntity",
+						"variableName": "size.y",
+						"variableType": "UINT32"
+					}
+				]
+			}
+		]
+	}
+}

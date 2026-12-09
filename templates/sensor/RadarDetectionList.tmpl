@@ -1,10 +1,10 @@
 {
     "version": "1.0.0-alpha",
     "messageTemplate": {
-        "name": "ARS540 Radar Detection List",
+        "name": "Radar Detection List",
         "isControl": false,
         "isSensor": true,
-        "description": "UDP radar detections from the ARS540 radar sensor.",
+        "description": "UDP radar detections from a radar sensor.",
         "segmentList": [
             {
                 "type": "FIELDS",
@@ -36,12 +36,6 @@
                 "repeatFieldName": "radar_attributes.radar_sensor_data.detections",
                 "fieldList": [
                     {
-                        "name": "detection_id",
-                        "relationName": "RadarEntity",
-                        "variableName": "detection_id",
-                        "variableType": "UINT32"
-                    },
-                    {
                         "name": "range_meters",
                         "relationName": "RadarEntity",
                         "variableName": "range_meters",
@@ -69,6 +63,12 @@
                         "name": "radar_cross_section_square_meters",
                         "relationName": "RadarEntity",
                         "variableName": "radar_cross_section_square_meters",
+                        "variableType": "FLOAT"
+                    },
+                    {
+                        "name": "return_intensity_decibels",
+                        "relationName": "RadarEntity",
+                        "variableName": "return_intensity_decibels",
                         "variableType": "FLOAT"
                     }
                 ]

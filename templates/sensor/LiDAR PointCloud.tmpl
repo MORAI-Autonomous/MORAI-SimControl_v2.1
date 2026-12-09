@@ -5,7 +5,7 @@
 		"name": "LiDAR PointCloud (UDP)",
 		"isControl": false,
 		"isSensor": true,
-		"description": "Flat XYZI point cloud over raw UDP. 'data' is a block of N consecutive {x,y,z,intensity} float32 LE point records (point_step=16, row_step=16*width). Trailing 'is_dense' bool and PointField descriptor bytes present after 'data' on the wire are not decoded by this client.",
+		"description": "Flat XYZI point cloud over raw UDP. 'data' is a block of N consecutive {x,y,z,intensity} float32 LE point records (point_step=16, row_step=16*width) pulled from the DataManager binary sidecar via useSidecar. Metadata fields read the nested PointCloud2 proto paths. frame_id carries the sensor object name (LidarEntity.id), fixed 64 bytes.",
 		"segmentList": [
 			{
 				"type": "FIELDS",
@@ -14,52 +14,53 @@
 					{
 						"name": "frame_id",
 						"relationName": "LidarEntity",
-						"variableName": "frame_id",
+						"variableName": "id",
 						"variableType": "STRING",
 						"length": 64
 					},
 					{
 						"name": "height",
 						"relationName": "LidarEntity",
-						"variableName": "height",
+						"variableName": "lidar_attributes.lidar_sensor_data.point_cloud.height",
 						"variableType": "UINT32"
 					},
 					{
 						"name": "width",
 						"relationName": "LidarEntity",
-						"variableName": "width",
+						"variableName": "lidar_attributes.lidar_sensor_data.point_cloud.width",
 						"variableType": "UINT32"
 					},
 					{
 						"name": "is_bigendian",
 						"relationName": "LidarEntity",
-						"variableName": "is_bigendian",
+						"variableName": "lidar_attributes.lidar_sensor_data.point_cloud.is_bigendian",
 						"variableType": "BOOL"
 					},
 					{
 						"name": "point_step",
 						"relationName": "LidarEntity",
-						"variableName": "point_step",
+						"variableName": "lidar_attributes.lidar_sensor_data.point_cloud.point_step",
 						"variableType": "UINT32"
 					},
 					{
 						"name": "row_step",
 						"relationName": "LidarEntity",
-						"variableName": "row_step",
+						"variableName": "lidar_attributes.lidar_sensor_data.point_cloud.row_step",
 						"variableType": "UINT32"
 					},
 					{
 						"name": "data",
 						"relationName": "LidarEntity",
-						"variableName": "data",
+						"variableName": "lidar_attributes.lidar_sensor_data.point_cloud.data",
 						"variableType": "BYTES",
 						"length": 0,
-						"fieldOutputFormat": "XYZI_FLOAT32"
+						"useSidecar": true,
+						"fieldOutputFormat": "PCD"
 					},
 					{
 						"name": "is_dense",
 						"relationName": "LidarEntity",
-						"variableName": "is_dense",
+						"variableName": "lidar_attributes.lidar_sensor_data.point_cloud.is_dense",
 						"variableType": "BOOL"
 					}
 				]

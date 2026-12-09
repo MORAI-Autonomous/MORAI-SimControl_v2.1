@@ -2,10 +2,10 @@
 	"version": "1.0.0-alpha",
 	"messageTemplate":
 	{
-		"name": "Instance Cam",
+		"name": "Camera Instance",
 		"messageCategory": "Sensor",
 		"isControl": false,
-		"isSensor": false,
+		"isSensor": true,
 		"description": "",
 		"segmentList": [
 			{
@@ -28,7 +28,8 @@
 						"name": "image_data",
 						"relationName": "CameraEntity",
 						"variableName": "camera_attributes.instance.image_data",
-						"variableType": "BYTES"
+						"variableType": "BYTES",
+						"fieldOutputFormat": "BGRA8"
 					}
 				]
 			}
