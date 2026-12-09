@@ -296,7 +296,6 @@ class Link(Line):
         if from_node is None or to_node is None:
             return
 
-        # NOTE : https://morai.atlassian.net/browse/MS-62
         self.set_from_node(from_node)
         self.set_to_node(to_node)
 

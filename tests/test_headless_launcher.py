@@ -226,7 +226,7 @@ def _cookie(name: str, value: str) -> http.cookiejar.Cookie:
         value=value,
         port=None,
         port_specified=False,
-        domain="v2-dev-api.morai-sim.com",
+        domain="api.example.com",
         domain_specified=True,
         domain_initial_dot=False,
         path="/",
@@ -244,6 +244,7 @@ def _cookie(name: str, value: str) -> http.cookiejar.Cookie:
 def _login(temp_dir: Path) -> MoraiHeadlessLogin:
     return MoraiHeadlessLogin(
         "driver@example.com",
+        api_base_url="https://api.example.com",
         hardware_hash_file=temp_dir / "hardware_hash",
     )
 

@@ -90,7 +90,7 @@ def load_config(config_path: str) -> SimulationControlConfig:
     )
     if not config.host:
         raise ValueError("Configuration field 'server.host' must not be empty")
-    if not config.api_base_url.startswith(("http://", "https://")):
+    if config.api_base_url and not config.api_base_url.startswith(("http://", "https://")):
         raise ValueError("Configuration field 'api_base_url' must be an HTTP(S) URL")
     if not 1 <= config.port <= 65535:
         raise ValueError("Configuration field 'server.port' must be between 1 and 65535")

@@ -13,7 +13,9 @@ import urllib.error
 import urllib.request
 
 
-DEFAULT_API_BASE_URL = "https://v2-prd-api.morai-sim.com:8080"
+# The login server is not built in: set api_base_url in config/simulation_control.json or the
+# MORAI_API_BASE_URL environment variable.
+DEFAULT_API_BASE_URL = os.environ.get("MORAI_API_BASE_URL", "").strip()
 DEFAULT_PRODUCT_UID = "S00002"
 EMAIL_VERIFICATION_REQUIRED = "2235"
 DEFAULT_HARDWARE_HASH_FILE = Path.home() / ".morai_login" / "hardware_hash"
@@ -44,6 +46,9 @@ class MoraiHeadlessLogin:
     ) -> None:
         self.email = email
         self.api_base_url = api_base_url.rstrip("/")
+        if not self.api_base_url:
+            raise ValueError("No login server: set api_base_url in config/simulation_control.json "
+                             "or the MORAI_API_BASE_URL environment variable")
         self.user_type = user_type
         self.timeout = timeout
         self.hardware_hash = load_or_create_hardware_hash(hardware_hash_file)
