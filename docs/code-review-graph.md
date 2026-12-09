@@ -8,7 +8,6 @@ runtime data flow, and modules that are risky to change together.
 ```mermaid
 flowchart TD
     app["morai_interface_console.py<br/>DearPyGUI entrypoint"]
-    cli["cli/morai_interface_console_cli.py<br/>CLI entrypoint"]
 
     panels["src/panels/*<br/>GUI panels"]
     runners["src/runners/*.py<br/>GUI runner wrappers"]
@@ -25,8 +24,6 @@ flowchart TD
     app --> runners
     app --> transport
     app --> utils
-    cli --> transport
-    cli --> utils
 
     panels --> transport
     panels --> receivers

@@ -24,13 +24,6 @@ The repository also includes:
 | **MORAI Interface Console** | Full TCP/UDP interface testing, monitoring, control, sensors, and driving examples | `python morai_interface_console.py` |
 | **MORAI Simulation Control** | Lightweight simulator and scenario control | `python simulation_control.py` |
 
-Optional command-line entry points are kept under `cli/`.
-
-```bash
-python cli/morai_interface_console_cli.py
-python cli/simulation_control_cli.py
-```
-
 ## Requirements
 
 - Windows 10/11 or Linux
@@ -225,7 +218,6 @@ resolved by file name so panels do not need to know their exact subfolder.
 ```text
 morai_interface_console.py       Full GUI entry point
 simulation_control.py            Lightweight GUI entry point
-cli/                             Optional command-line entry points
 src/morai_interface_console_main.py
 src/simulation_control_gui_main.py
 src/transport/                   TCP protocol and transport
@@ -255,7 +247,7 @@ Offline, no simulator needed:
 ```bash
 python tools/gen/gen_tcp_docs.py --check
 python -m pytest tests
-python -m compileall -q morai_interface_console.py simulation_control.py cli sitecustomize.py src tools tests
+python -m compileall -q morai_interface_console.py simulation_control.py sitecustomize.py src tools tests
 ```
 
 Against a running simulator: the [automated tests](#automated-tests)

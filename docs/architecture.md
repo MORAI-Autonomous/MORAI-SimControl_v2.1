@@ -11,10 +11,6 @@ morai_interface_console.py
   src/transport/*          TCP protocol and receiver thread
   src/receivers/*          UDP receivers and template parsing
   src/utils/ui_queue.py    Main-thread UI dispatch
-
-cli/morai_interface_console_cli.py
-  src/transport/*
-  src/utils/input_helper.py
 ```
 
 Panels should stay thin. They own DearPyGUI widgets and user interaction, but long-running work belongs in runners or receivers.
