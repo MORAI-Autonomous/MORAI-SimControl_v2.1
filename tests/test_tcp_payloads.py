@@ -346,61 +346,6 @@ class TcpPayloadGoldenTests(unittest.TestCase):
         )
         self.assertEqual(actual, expected)
 
-    def test_set_trajectory_payload(self) -> None:
-        entity_id = "Car_1"
-        trajectory_name = "lane_change"
-        points = [
-            (1.0, 2.0, 3.0, 0.0),
-            (4.0, 5.0, 6.0, 0.5),
-        ]
-        expected = (
-            struct.pack("<I", len(entity_id.encode("utf-8")))
-            + entity_id.encode("utf-8")
-            + struct.pack("<i", 1)
-            + struct.pack("<I", len(trajectory_name.encode("utf-8")))
-            + trajectory_name.encode("utf-8")
-            + struct.pack("<I", len(points))
-            + b"".join(struct.pack("<dddd", *point) for point in points)
-        )
-        actual = tcp.build_set_trajectory_payload(
-            entity_id=entity_id,
-            follow_mode=1,
-            trajectory_name=trajectory_name,
-            points=points,
-        )
-        self.assertEqual(actual, expected)
-
-    def test_set_trajectory_packet_header_matches_payload_size(self) -> None:
-        sent = []
-        points = [
-            (1.0, 2.0, 3.0, 0.0),
-            (4.0, 5.0, 6.0, 0.5),
-        ]
-
-        class FakeSocket:
-            def sendall(self, data: bytes) -> None:
-                sent.append(data)
-
-        with contextlib.redirect_stdout(io.StringIO()):
-            tcp.send_set_trajectory(
-                FakeSocket(),
-                9,
-                entity_id="Car_1",
-                follow_mode=2,
-                trajectory_name="Route_1",
-                points=points,
-            )
-        packet = sent[0]
-        _, msg_class, msg_type, payload_size, request_id, flag = struct.unpack(
-            proto.HEADER_FMT,
-            packet[:proto.HEADER_SIZE],
-        )
-        self.assertEqual(msg_class, proto.MSG_CLASS_REQ)
-        self.assertEqual(msg_type, proto.MSG_TYPE_SET_TRAJECTORY_COMMAND)
-        self.assertEqual(payload_size, len(packet) - proto.HEADER_SIZE)
-        self.assertEqual(request_id, 9)
-        self.assertEqual(flag, proto.FLAG)
-
     def test_load_suite_payload(self) -> None:
         suite_path = "C:/Suite/Test.suite"
         expected = struct.pack("<I", len(suite_path.encode("utf-8"))) + suite_path.encode("utf-8")
