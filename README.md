@@ -117,6 +117,9 @@ another PC, copy `fixtures/workspace/` there and pass `--suite <path to Automati
 with `--host`. Profiles, options and the list of tests: [automation/README.md](automation/README.md)
 and [automation/TESTS.md](automation/TESTS.md).
 
+For an example workspace (suite, project and scenarios) in the current format, see
+[`automation/fixtures/workspace/`](automation/fixtures/workspace/).
+
 `automation/` is a copy of the simulator's own test suite and is replaced as a whole on each
 update: change the tests there, not here.
 
@@ -226,6 +229,7 @@ src/receivers/                   UDP receivers
 src/panels/                      DearPyGUI panels
 src/runners/                     Long-running control features
 automation/                      Automated API tests (pytest), synced from the simulator
+samples/                         Input example for File Playback
 tools/                           Measurement, regression, debugging, examples, generators
 config/                          Local runtime state
 ```
