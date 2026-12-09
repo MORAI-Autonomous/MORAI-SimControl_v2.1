@@ -15,8 +15,18 @@ import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-# The project root holds Saved/; this file is <root>/Plugins/MoraiCommon/MoraiNetworkPlugin/AutomationTests/common.
-DEFAULT_LOG = Path(__file__).resolve().parents[5] / "Saved" / "Logs" / "MoraiSimulator.log"
+
+def project_root() -> Optional[Path]:
+    """The simulator project these tests sit in (the folder with a .uproject), or None when they run
+    from a copy outside it, such as the SimControl repository."""
+    for folder in Path(__file__).resolve().parents:
+        if any(folder.glob("*.uproject")):
+            return folder
+    return None
+
+
+_ROOT = project_root()
+DEFAULT_LOG = _ROOT / "Saved" / "Logs" / "MoraiSimulator.log" if _ROOT else None
 
 SEVERE = ("Ensure condition failed", "Fatal error", "Assertion failed", "LogOutputDevice: Error:")
 _PREFIX = re.compile(r"^\[[^\]]*\]\[[^\]]*\]")  # [2026.11.11-06.14.27:619][802]
@@ -34,7 +44,7 @@ def resolve(option: str) -> Optional[Path]:
     if option.lower() == "none":
         return None
     path = Path(option) if option else DEFAULT_LOG
-    return path if path.exists() else None
+    return path if path and path.exists() else None
 
 
 def size(path: Optional[Path]) -> int:
