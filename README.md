@@ -193,7 +193,7 @@ under the folder the simulator was started from.
 - `Camera Sensor`: Visualize RGB, Depth, Semantic, Instance, and BBox streams.
 - `Lane Control`: Run camera-based lane following.
 - `Path Follow`: Run path-follow autonomous driving.
-- `File Playback`: Replay manual-control CSV data: `Time [sec]`, `Acc [0~1]`, `Brk [0~1]`, `SWA [deg]` per row (example: `src/panels/file_playback_sample.csv`, where the file dialog opens).
+- `File Playback`: Replay manual-control CSV data: `Time [sec]`, `Acc [0~1]`, `Brk [0~1]`, `SWA [deg]` per row (example: `assets/file_playback_sample.csv`, where the file dialog opens).
 - `Transform Playback`: Replay transform-control CSV data.
 
 ## Simulation Control Features
