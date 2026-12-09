@@ -18,7 +18,7 @@ flowchart TD
     utils["src/utils/*<br/>UI queue and input helpers"]
     templates["templates/*/*.tmpl<br/>UDP message layouts"]
     config["config/*.json<br/>runtime state"]
-    samples["tools/examples<br/>playback input example"]
+    samples["src/panels/file_playback_sample.csv<br/>playback input example"]
 
     app --> panels
     app --> runners

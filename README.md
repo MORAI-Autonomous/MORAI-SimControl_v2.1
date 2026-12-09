@@ -174,7 +174,6 @@ under the folder the simulator was started from.
 
 | Script | Does |
 |---|---|
-| `examples/file_playback_driver_cmd.csv` | Example input for the File Playback panel: `Time [sec]`, `Acc [0~1]`, `Brk [0~1]`, `SWA [deg]` per row (the panel's file dialog opens here) |
 | `examples/place_on_lane.py` | Places a vehicle on the lane nearest to what the camera looks at, facing along it; `--lane N` for a road's Nth lane, `--ahead` to move along the lane |
 
 ### Generators
@@ -194,7 +193,7 @@ under the folder the simulator was started from.
 - `Camera Sensor`: Visualize RGB, Depth, Semantic, Instance, and BBox streams.
 - `Lane Control`: Run camera-based lane following.
 - `Path Follow`: Run path-follow autonomous driving.
-- `File Playback`: Replay manual-control CSV data (example: `tools/examples/file_playback_driver_cmd.csv`).
+- `File Playback`: Replay manual-control CSV data: `Time [sec]`, `Acc [0~1]`, `Brk [0~1]`, `SWA [deg]` per row (example: `src/panels/file_playback_sample.csv`, where the file dialog opens).
 - `Transform Playback`: Replay transform-control CSV data.
 
 ## Simulation Control Features
