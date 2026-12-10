@@ -54,21 +54,6 @@ C_ACCENT = (52, 123, 255)
 C_ACCENT_TEXT = (168, 197, 255)
 
 
-def short_field_names(names: List[str]) -> List[str]:
-    """Shortest unique tail of each dotted name: throttle, control_model, but location.x / rotation.x."""
-    parts = [n.split(".") for n in names]
-    # Axis-like leaves (x, y, z, w) always keep their parent: a bare "y" says nothing.
-    depth = [2 if len(p) > 1 and len(p[-1]) == 1 else 1 for p in parts]
-    while True:
-        tails = [".".join(p[-d:]) for p, d in zip(parts, depth)]
-        dup = {t for t in tails if tails.count(t) > 1}
-        grow = [i for i, t in enumerate(tails) if t in dup and depth[i] < len(parts[i])]
-        if not grow:
-            return tails
-        for i in grow:
-            depth[i] += 1
-
-
 def stream_kind(template: str) -> str:
     low = template.lower()
     if "camera" in low:
@@ -401,7 +386,7 @@ class ViewArea:
         tbl = view.tag("tbl")
         if names != view.row_names:
             dpg.delete_item(tbl, children_only=True, slot=1)
-            labels = short_field_names([r["variable_name"] or r["name"] for r in rows])
+            labels = [r["variable_name"] or r["name"] for r in rows]
             for n, r in enumerate(rows):
                 with dpg.table_row(parent=tbl):
                     dpg.add_text(labels[n], color=C_MUTED)
