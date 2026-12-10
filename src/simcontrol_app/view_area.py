@@ -26,6 +26,7 @@ from utils.project_paths import ROOT_DIR
 from utils.template_paths import resolve_template_path
 
 MAX_VIEWS = 4
+INSPECT_H = 168
 TEX_W, TEX_H = 960, 540
 DRAW_INTERVAL = 1.0 / 30.0
 WINDOW_SEC = 10.0
@@ -168,7 +169,7 @@ class ViewArea:
                     with dpg.group(horizontal=True, tag=f"va_row{row}"):
                         for col in range(2):
                             self._build_view_frame(row * 2 + col)
-            with dpg.child_window(tag="va_inspect", height=190, border=True, show=False):
+            with dpg.child_window(tag="va_inspect", height=INSPECT_H, border=True, show=False, no_scrollbar=True):
                 with dpg.group(horizontal=True):
                     dpg.add_text("검사: -", tag="va_ins_title", color=C_TEXT)
                 with dpg.table(header_row=False, policy=dpg.mvTable_SizingStretchSame):
@@ -177,7 +178,7 @@ class ViewArea:
                     for r in range(2):
                         with dpg.table_row():
                             for c in range(4):
-                                with dpg.group():
+                                with dpg.group(horizontal=True):
                                     dpg.add_text("", tag=f"va_k{r}{c}", color=C_FAINT)
                                     dpg.add_text("-", tag=f"va_v{r}{c}")
                 dpg.add_text("", tag="va_ins_interval", color=C_MUTED)
@@ -384,7 +385,7 @@ class ViewArea:
         rows = max(1, (len(shown) + cols - 1) // cols) if shown else 1
         width = getattr(self, "width", 900)
         height = getattr(self, "height", 600)
-        inspect_h = 200 if open_slots else 0
+        inspect_h = INSPECT_H + 10 if open_slots else 0
         sources_h = 240 if dpg.is_item_shown("va_sources") else 0
         box_w = int((width - 24 - 8 * (cols - 1)) / cols)
         box_h = int(max(160, (height - 60 - inspect_h - sources_h - 8 * (rows - 1)) / rows))
