@@ -491,11 +491,9 @@ class SendArea:
         # so the send buttons are never pushed out of sight.
         if not dpg.is_item_shown("sa_form_body"):
             return
-        bottom = 0
-        for c in dpg.get_item_children("sa_form_body", 1):
-            state = dpg.get_item_state(c)
-            if dpg.is_item_shown(c) and "pos" in state and "rect_size" in state:
-                bottom = max(bottom, state["pos"][1] + state["rect_size"][1])
+        # Measure the whole body group (tables report no rect of their own).
+        state = dpg.get_item_state("sa_form_body")
+        bottom = (state["pos"][1] + state["rect_size"][1]) if "pos" in state and "rect_size" in state else 0
         want = int(bottom + 16) if bottom else 330  # child positions are relative to the card
         if abs(want - dpg.get_item_height("sa_form_card")) > 2:
             dpg.configure_item("sa_form_card", height=max(120, want))
