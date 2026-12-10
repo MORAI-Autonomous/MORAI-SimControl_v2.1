@@ -26,7 +26,11 @@ from utils.project_paths import ROOT_DIR
 from utils.template_paths import resolve_template_path
 
 MAX_VIEWS = 4
-INSPECT_H = 168
+INSPECT_W = 300
+SIDE_MIN_W = 1100
+INSPECT_BELOW_H = 260  # below this width the inspector goes under the views
+INFO_ROWS = ["템플릿", "해상도", "수신 주기", "목표 주기", "포트", "받은 프레임", "마지막 수신", "비고"]
+INTERVAL_ROWS = ["평균", "최소 / 최대", "지터", "목표 이탈"]
 TEX_W, TEX_H = 960, 540
 DRAW_INTERVAL = 1.0 / 30.0
 WINDOW_SEC = 10.0
@@ -164,29 +168,34 @@ class ViewArea:
                     dpg.add_table_column(label="상태", init_width_or_weight=1.0)
                     dpg.add_table_column(label="", init_width_or_weight=1.0)
             dpg.add_text("소스를 추가하면 여기에 뷰가 생깁니다.", tag="va_empty", color=C_FAINT)
-            with dpg.group(tag="va_grid"):
-                for row in range(2):
-                    with dpg.group(horizontal=True, tag=f"va_row{row}"):
-                        for col in range(2):
-                            self._build_view_frame(row * 2 + col)
-            with dpg.child_window(tag="va_inspect", height=INSPECT_H, border=True, show=False, no_scrollbar=True):
-                with dpg.group(horizontal=True):
+            with dpg.group(tag="va_main", horizontal=True):
+                with dpg.group(tag="va_grid"):
+                    for row in range(2):
+                        with dpg.group(horizontal=True, tag=f"va_row{row}"):
+                            for col in range(2):
+                                self._build_view_frame(row * 2 + col)
+                with dpg.child_window(tag="va_inspect", width=INSPECT_W, border=True, show=False):
                     dpg.add_text("검사: -", tag="va_ins_title", color=C_TEXT)
-                with dpg.table(header_row=False, policy=dpg.mvTable_SizingStretchSame):
-                    for _ in range(4):
-                        dpg.add_table_column()
-                    for r in range(2):
-                        with dpg.table_row():
-                            for c in range(4):
-                                with dpg.group(horizontal=True):
-                                    dpg.add_text("", tag=f"va_k{r}{c}", color=C_FAINT)
-                                    dpg.add_text("-", tag=f"va_v{r}{c}")
-                dpg.add_text("", tag="va_ins_interval", color=C_MUTED)
-                with dpg.group(horizontal=True):
-                    dpg.add_button(tag="va_btn_freeze_one", label="프레임 정지", callback=self._toggle_freeze_selected)
-                    dpg.add_button(label="프레임 저장 (PNG)", callback=self._save_selected)
-                    dpg.add_button(label="뷰 닫기", callback=lambda: self.close_view(self.selected))
+                    self._build_kv("va_info", INFO_ROWS)
+                    dpg.add_spacer(height=4)
+                    dpg.add_text(f"수신 간격 (최근 {WINDOW_SEC:.0f} s)", color=C_MUTED)
+                    self._build_kv("va_int", INTERVAL_ROWS)
+                    dpg.add_spacer(height=4)
+                    dpg.add_button(tag="va_btn_freeze_one", label="프레임 정지", width=-1,
+                                   callback=self._toggle_freeze_selected)
+                    dpg.add_button(label="프레임 저장 (PNG)", width=-1, callback=self._save_selected)
+                    dpg.add_button(label="뷰 닫기", width=-1, callback=lambda: self.close_view(self.selected))
         self._set_layout("2x2")
+
+    @staticmethod
+    def _build_kv(prefix: str, keys: List[str]) -> None:
+        with dpg.table(header_row=False, policy=dpg.mvTable_SizingStretchProp):
+            dpg.add_table_column(init_width_or_weight=0.9)
+            dpg.add_table_column(init_width_or_weight=1.4)
+            for n, key in enumerate(keys):
+                with dpg.table_row():
+                    dpg.add_text(key, color=C_FAINT)
+                    dpg.add_text("-", tag=f"{prefix}{n}")
 
     def _build_view_frame(self, i: int) -> None:
         with dpg.child_window(tag=f"view{i}_box", width=420, height=280, border=True, show=False):
@@ -385,17 +394,24 @@ class ViewArea:
         rows = max(1, (len(shown) + cols - 1) // cols) if shown else 1
         width = getattr(self, "width", 900)
         height = getattr(self, "height", 600)
-        inspect_h = INSPECT_H + 10 if open_slots else 0
+        side = width >= SIDE_MIN_W
         sources_h = 240 if dpg.is_item_shown("va_sources") else 0
-        box_w = int((width - 24 - 8 * (cols - 1)) / cols)
-        box_h = int(max(160, (height - 60 - inspect_h - sources_h - 8 * (rows - 1)) / rows))
+        avail_h = height - 60 - sources_h
+        grid_w = width - (INSPECT_W + 12 if side and open_slots else 0)
+        grid_h = avail_h if side or not open_slots else avail_h - INSPECT_BELOW_H - 8
+        dpg.configure_item("va_main", horizontal=side)
+        dpg.configure_item("va_inspect", width=INSPECT_W if side else width - 24,
+                           height=max(200, avail_h) if side else INSPECT_BELOW_H)
+        box_w = int((grid_w - 24 - 8 * (cols - 1)) / cols)
+        box_h = int(max(160, (grid_h - 8 * (rows - 1)) / rows))
         img_w = box_w - 20
         img_h = box_h - 56
-        # Keep 16:9 inside the box.
+        # Keep 16:9 inside the box, and shrink the box to the image so no empty band is left.
         if img_w * 9 / 16 > img_h:
             img_w = int(img_h * 16 / 9)
         else:
             img_h = int(img_w * 9 / 16)
+        box_h = img_h + 56
         # Rebuild row grouping: slot boxes live in fixed rows; move them to match the layout.
         for i in range(MAX_VIEWS):
             dpg.configure_item(f"view{i}_box", show=False)
@@ -440,27 +456,21 @@ class ViewArea:
         target = f"{st.hz} Hz" if st.hz else "-"
         rate = f"{stats['rate']:.1f} Hz" if "rate" in stats else "-"
         age = stats.get("age", stats.get("stale"))
-        cells = [
-            ("템플릿", CAMERA_TEMPLATES.get(st.tmpl, st.template)), ("해상도", view.src_size),
-            ("수신 주기", rate), ("목표 주기", target),
-            ("포트", f"UDP {st.port}"), ("받은 프레임", f"{view.frames:,}"),
-            ("마지막 수신", f"{age:.2f} s 전" if age is not None else "-"), ("비고", view.extra or "-"),
-        ]
-        for n, (k, v) in enumerate(cells):
-            r, c = divmod(n, 4)
-            dpg.set_value(f"va_k{r}{c}", k)
-            dpg.set_value(f"va_v{r}{c}", v)
+        info = [CAMERA_TEMPLATES.get(st.tmpl, st.template), view.src_size, rate, target, f"UDP {st.port}",
+                f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", view.extra or "-"]
+        for n, v in enumerate(info):
+            dpg.set_value(f"va_info{n}", v)
         if "avg" in stats:
-            text = (f"수신 간격 (최근 {WINDOW_SEC:.0f} s)  평균 {stats['avg']:.1f} ms · 최소 {stats['min']:.1f} · "
-                    f"최대 {stats['max']:.1f} · 지터 ±{stats['jitter']:.1f}")
             late = stats.get("late")
-            if late is not None:
-                text += f"   |   목표 이탈 {late}회" + (f" (최대 {stats['late_max']:.0f} ms)" if late else " · 이탈 없음")
-            dpg.set_value("va_ins_interval", text)
-            dpg.configure_item("va_ins_interval", color=C_WARN if late else C_MUTED)
+            vals = [f"{stats['avg']:.1f} ms", f"{stats['min']:.1f} / {stats['max']:.1f} ms",
+                    f"±{stats['jitter']:.1f} ms",
+                    "-" if late is None else (f"{late}회 (최대 {stats['late_max']:.0f} ms)" if late else "없음")]
+            color = C_WARN if late else C_TEXT
         else:
-            dpg.set_value("va_ins_interval", "수신 간격: 데이터를 기다리는 중")
-            dpg.configure_item("va_ins_interval", color=C_FAINT)
+            vals, color = ["대기", "-", "-", "-"], C_FAINT
+        for n, v in enumerate(vals):
+            dpg.set_value(f"va_int{n}", v)
+        dpg.configure_item("va_int3", color=C_WARN if color == C_WARN else (C_PASS if vals[3] == "없음" else C_TEXT))
         dpg.configure_item("va_btn_freeze_one", label="재개" if view.frozen else "프레임 정지")
 
     # ---- actions ------------------------------------------------------------
