@@ -2,16 +2,21 @@ from __future__ import annotations
 
 """Small widgets DearPyGui does not have.
 
-add_switch: an on/off switch (rounded track + knob) with an optional label; click the track or
+add_switch: an on/off switch (rounded track + knob) with an optional label; click the switch or
 the label to flip it. get_switch / set_switch read and change it without calling the callback.
+
+The switch is an image button over textures drawn once with numpy: drawlists do not report clicks
+reliably, buttons do.
 """
 
 from typing import Any, Callable, Dict, Optional
 
 import dearpygui.dearpygui as dpg
+import numpy as np
 
 TRACK_W, TRACK_H = 44, 24
 KNOB_PAD = 3
+SUPERSAMPLE = 4
 C_ON = (52, 123, 255)
 C_OFF = (68, 67, 80)
 C_KNOB = (236, 238, 244)
@@ -19,27 +24,74 @@ C_LABEL = (231, 232, 238)
 C_DISABLED = (120, 120, 130)
 
 _state: Dict[str, Dict[str, Any]] = {}
+_textures: Dict[str, str] = {}
+
+
+def _render(on: bool, enabled: bool) -> np.ndarray:
+    s = SUPERSAMPLE
+    w, h = TRACK_W * s, TRACK_H * s
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32) + 0.5
+    r = h / 2
+    # Track: a capsule (distance to the segment between the two end centres).
+    cx = np.clip(xx, r, w - r)
+    track = (xx - cx) ** 2 + (yy - r) ** 2 <= r * r
+    knob_r = r - KNOB_PAD * s
+    kx = w - r if on else r
+    knob = (xx - kx) ** 2 + (yy - r) ** 2 <= knob_r * knob_r
+    fill = np.array(C_ON if on else C_OFF, np.float32)
+    if not enabled:
+        fill *= 0.6
+    img = np.zeros((h, w, 4), np.float32)
+    img[track, :3] = fill / 255.0
+    img[track, 3] = 1.0
+    img[knob, :3] = np.array(C_KNOB, np.float32) / 255.0
+    img[knob, 3] = 1.0
+    img = img.reshape(TRACK_H, s, TRACK_W, s, 4).mean(axis=(1, 3))
+    return img.ravel()
+
+
+def _texture(on: bool, enabled: bool) -> str:
+    key = f"switch_tex_{int(on)}{int(enabled)}"
+    if key not in _textures:
+        if not dpg.does_item_exist("switch_tex_registry"):
+            dpg.add_texture_registry(tag="switch_tex_registry")
+        dpg.add_static_texture(TRACK_W, TRACK_H, _render(on, enabled), tag=key, parent="switch_tex_registry")
+        if not dpg.does_item_exist("th_switch"):
+            with dpg.theme(tag="th_switch"):
+                with dpg.theme_component(dpg.mvImageButton):
+                    for col in (dpg.mvThemeCol_Button, dpg.mvThemeCol_ButtonHovered, dpg.mvThemeCol_ButtonActive):
+                        dpg.add_theme_color(col, (0, 0, 0, 0))
+                    dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 0, 0)
+        _textures[key] = key
+    return _textures[key]
 
 
 def add_switch(tag: str, label: str = "", default: bool = False,
                callback: Optional[Callable[[bool], None]] = None, parent: int | str = 0) -> str:
+    _state[tag] = {"value": bool(default), "callback": callback, "enabled": True}
+    tex = _texture(bool(default), True)
+    for other in ((True, True), (False, True), (True, False), (False, False)):
+        _texture(*other)
     kwargs = {"parent": parent} if parent else {}
     with dpg.group(horizontal=True, tag=tag, **kwargs):
-        with dpg.drawlist(width=TRACK_W, height=TRACK_H, tag=f"{tag}_dl"):
-            dpg.draw_rectangle((0, 0), (TRACK_W, TRACK_H), rounding=TRACK_H / 2,
-                               fill=C_OFF, color=C_OFF, tag=f"{tag}_track")
-            r = TRACK_H / 2 - KNOB_PAD
-            dpg.draw_circle((TRACK_H / 2, TRACK_H / 2), r, fill=C_KNOB, color=C_KNOB, tag=f"{tag}_knob")
+        dpg.add_image_button(tex, tag=f"{tag}_btn", width=TRACK_W, height=TRACK_H,
+                             callback=lambda s, a, u: _toggle(u), user_data=tag)
+        dpg.bind_item_theme(f"{tag}_btn", "th_switch")
         if label:
-            dpg.add_text(label, tag=f"{tag}_label", color=C_LABEL)
-    _state[tag] = {"value": bool(default), "callback": callback, "enabled": True}
-    with dpg.item_handler_registry(tag=f"{tag}_handlers"):
-        dpg.add_item_clicked_handler(callback=lambda s, a, u: _toggle(u), user_data=tag)
-    dpg.bind_item_handler_registry(f"{tag}_dl", f"{tag}_handlers")
-    if label:
-        dpg.bind_item_handler_registry(f"{tag}_label", f"{tag}_handlers")
+            dpg.add_button(label=label, tag=f"{tag}_label", callback=lambda s, a, u: _toggle(u), user_data=tag)
+            dpg.bind_item_theme(f"{tag}_label", _label_theme())
     _draw(tag)
     return tag
+
+
+def _label_theme() -> str:
+    if not dpg.does_item_exist("th_switch_label"):
+        with dpg.theme(tag="th_switch_label"):
+            with dpg.theme_component(dpg.mvButton):
+                for col in (dpg.mvThemeCol_Button, dpg.mvThemeCol_ButtonHovered, dpg.mvThemeCol_ButtonActive):
+                    dpg.add_theme_color(col, (0, 0, 0, 0))
+                dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 2, 2)
+    return "th_switch_label"
 
 
 def get_switch(tag: str) -> bool:
@@ -68,12 +120,4 @@ def _toggle(tag: str) -> None:
 
 def _draw(tag: str) -> None:
     st = _state[tag]
-    on, enabled = st["value"], st["enabled"]
-    fill = C_ON if on else C_OFF
-    if not enabled:
-        fill = tuple(int(c * 0.6) for c in fill)
-    dpg.configure_item(f"{tag}_track", fill=fill, color=fill)
-    cx = TRACK_W - TRACK_H / 2 if on else TRACK_H / 2
-    dpg.configure_item(f"{tag}_knob", center=(cx, TRACK_H / 2))
-    if dpg.does_item_exist(f"{tag}_label"):
-        dpg.configure_item(f"{tag}_label", color=C_LABEL if enabled else C_DISABLED)
+    dpg.configure_item(f"{tag}_btn", texture_tag=_texture(st["value"], st["enabled"]))
