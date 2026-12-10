@@ -84,6 +84,47 @@ TB_CTRL_W = 150  # playback buttons, kept at the right edge
 TB_HOME_W = 56  # back-to-connection button at the left edge
 
 
+def _start_watchdog(app: "SimControlApp") -> None:
+    """Writes every thread's stack to logs/simcontrol_error.log when the UI loop stops for STALL_SEC,
+    or when a file named logs/dump_now appears (deleted after the dump). For a frozen window."""
+    import faulthandler
+    app._heartbeat = time.monotonic()
+    log_dir = Path(__file__).resolve().parents[2] / "logs"
+    trigger = log_dir / "dump_now"
+
+    def dump(reason: str) -> None:
+        try:
+            log_dir.mkdir(exist_ok=True)
+            with open(log_dir / "simcontrol_error.log", "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {reason} · threads {threading.active_count()}\n")
+                f.flush()
+                faulthandler.dump_traceback(file=f, all_threads=True)
+                f.write("\n")
+        except OSError:
+            pass
+
+    def loop() -> None:
+        stalled = False
+        while True:
+            time.sleep(1.0)
+            idle = time.monotonic() - app._heartbeat
+            if idle > STALL_SEC and not stalled:
+                stalled = True
+                dump(f"UI loop stalled {idle:.0f}s")
+            elif idle <= STALL_SEC:
+                stalled = False
+            if trigger.exists():
+                try:
+                    trigger.unlink()
+                except OSError:
+                    pass
+                dump("dump requested")
+    threading.Thread(target=loop, daemon=True, name="ui-watchdog").start()
+
+
+STALL_SEC = 5.0
+
+
 class SimLink:
     """One TCP connection to the simulator; every call is serialized by a lock."""
 
@@ -598,7 +639,9 @@ class SimControlApp:
         self._apply_layout()
         log_store.info("앱", "SimControl 시작")
         last_error = ""
+        _start_watchdog(self)
         while dpg.is_dearpygui_running():
+            self._heartbeat = time.monotonic()
             # An exception here used to end the loop and leave a frozen window; report it and keep going.
             try:
                 ui_queue.drain()
