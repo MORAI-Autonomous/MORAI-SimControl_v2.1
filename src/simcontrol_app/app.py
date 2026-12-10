@@ -25,6 +25,7 @@ POLL_SEC = 1.0
 LOG_ROWS_MAX = 500
 BODY_PX = 21
 TITLE_PX = 36
+CARD_MIN_W = 340
 
 # MORAI dark palette.
 C_BG = (23, 22, 27)
@@ -185,14 +186,14 @@ class SimControlApp:
                 if self.title_font:
                     dpg.bind_item_font(title, self.title_font)
                 dpg.add_spacer(height=12)
-                with dpg.group(horizontal=True):
-                    with dpg.child_window(width=card_w, height=card_h, border=True):
+                with dpg.group(horizontal=True, tag="grp_steps"):
+                    with dpg.child_window(tag="card_1", width=card_w, height=card_h, border=True):
                         dpg.add_text("STEP 01", color=C_FAINT)
                         dpg.add_text("시뮬레이터 상태")
                         dpg.add_spacer(height=8)
                         dpg.add_text("○ 확인 전 · 연결하면 상태를 표시합니다", tag="st_sim",
                                      color=C_MUTED, wrap=card_w - 30)
-                    with dpg.child_window(width=card_w, height=card_h, border=True):
+                    with dpg.child_window(tag="card_2", width=card_w, height=card_h, border=True):
                         dpg.add_text("STEP 02", color=C_FAINT)
                         dpg.add_text("연결")
                         dpg.add_spacer(height=8)
@@ -203,7 +204,7 @@ class SimControlApp:
                                        callback=self._on_connect)
                         dpg.bind_item_theme("btn_connect", "th_primary")
                         dpg.add_text("", tag="st_connect", color=C_MUTED, wrap=card_w - 30)
-                    with dpg.child_window(width=card_w, height=card_h, border=True):
+                    with dpg.child_window(tag="card_3", width=card_w, height=card_h, border=True):
                         dpg.add_text("STEP 03", color=C_FAINT)
                         dpg.add_text("시나리오 선택")
                         dpg.add_spacer(height=8)
@@ -272,7 +273,24 @@ class SimControlApp:
 
     # ---- layout -------------------------------------------------------------
 
+    def _apply_start_layout(self) -> None:
+        # Three cards side by side; stacked when the window is too narrow for three.
+        avail = dpg.get_viewport_client_width() - 40 - 40
+        gap = 8
+        side_by_side = avail >= 3 * CARD_MIN_W + 2 * gap
+        card_w = int((avail - 2 * gap) / 3) if side_by_side else min(avail, 3 * CARD_MIN_W)
+        dpg.configure_item("grp_steps", horizontal=side_by_side)
+        for i in (1, 2, 3):
+            dpg.configure_item(f"card_{i}", width=card_w, height=320 if side_by_side else 0)
+            if not side_by_side:
+                dpg.configure_item(f"card_{i}", autosize_y=True)
+            else:
+                dpg.configure_item(f"card_{i}", autosize_y=False)
+        for tag in ("st_sim", "st_connect", "st_current", "st_suite"):
+            dpg.configure_item(tag, wrap=card_w - 30)
+
     def _apply_layout(self) -> None:
+        self._apply_start_layout()
         if not dpg.is_item_shown("work_win"):
             return
         h = dpg.get_viewport_client_height()
@@ -503,6 +521,7 @@ class SimControlApp:
         dpg.set_viewport_resize_callback(lambda: self._apply_layout())
         dpg.setup_dearpygui()
         dpg.show_viewport()
+        self._apply_layout()
         log_store.info("앱", "SimControl 시작")
         while dpg.is_dearpygui_running():
             ui_queue.drain()
