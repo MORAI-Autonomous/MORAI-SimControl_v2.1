@@ -8,6 +8,7 @@ All simulator calls run on worker threads; results come back through utils.ui_qu
 """
 
 import os
+from pathlib import Path
 import threading
 import time
 from typing import Any, Callable, Dict, Optional
@@ -55,6 +56,13 @@ STATE_LABELS = {
     "SCENARIO_STATE_STOPPED": ("정지", C_MUTED),
     "SCENARIO_STATE_COMPLETED": ("완료", C_MUTED),
 }
+
+
+def _first_existing(paths) -> str:
+    for path in paths:
+        if os.path.exists(path):
+            return str(path)
+    return ""
 
 
 class SimLink:
@@ -118,6 +126,8 @@ class SimControlApp:
         self.drawer_open = True
         self._poll_stop = threading.Event()
         self.title_font = 0
+        self.bold_font = 0
+        self.mono_font = 0
 
     # ---- build --------------------------------------------------------------
 
@@ -131,20 +141,32 @@ class SimControlApp:
         dpg.set_primary_window("start_win", True)
 
     def _load_font(self) -> None:
-        for path in ("C:/Windows/Fonts/malgun.ttf", "/mnt/c/Windows/Fonts/malgun.ttf",
-                     "/usr/share/fonts/truetype/nanum/NanumGothic.ttf"):
-            if os.path.exists(path):
-                with dpg.font_registry():
-                    with dpg.font(path, BODY_PX) as font:
-                        dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
-                        dpg.add_font_range_hint(dpg.mvFontRangeHint_Korean)
-                        dpg.add_font_range(0x2000, 0x27FF)
-                    with dpg.font(path, TITLE_PX) as title_font:
-                        dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
-                        dpg.add_font_range_hint(dpg.mvFontRangeHint_Korean)
-                dpg.bind_font(font)
-                self.title_font = title_font
-                return
+        # Bundled Nanum Gothic first so the app looks the same on every PC; system fonts as fallback.
+        fonts_dir = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+        regular = _first_existing([fonts_dir / "NanumGothic-Regular.ttf", "C:/Windows/Fonts/malgun.ttf",
+                                   "/usr/share/fonts/truetype/nanum/NanumGothic.ttf"])
+        bold = _first_existing([fonts_dir / "NanumGothic-Bold.ttf", "C:/Windows/Fonts/malgunbd.ttf"]) or regular
+        mono = _first_existing([fonts_dir / "NanumGothicCoding-Regular.ttf", "C:/Windows/Fonts/consola.ttf"])
+        if not regular:
+            return
+
+        def make(path: str, size: int) -> int:
+            with dpg.font(path, size) as font:
+                dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
+                dpg.add_font_range_hint(dpg.mvFontRangeHint_Korean)
+                dpg.add_font_range(0x2000, 0x27FF)
+            return font
+
+        with dpg.font_registry():
+            body = make(regular, BODY_PX)
+            self.title_font = make(bold, TITLE_PX)
+            self.bold_font = make(bold, BODY_PX)
+            self.mono_font = make(mono, BODY_PX - 1) if mono else 0
+        dpg.bind_font(body)
+
+    def _bold(self, item: int) -> None:
+        if self.bold_font:
+            dpg.bind_item_font(item, self.bold_font)
 
     def _build_theme(self) -> None:
         with dpg.theme() as theme:
@@ -190,13 +212,13 @@ class SimControlApp:
                 with dpg.group(horizontal=True, tag="grp_steps"):
                     with dpg.child_window(tag="card_1", width=card_w, height=card_h, border=True):
                         dpg.add_text("STEP 01", color=C_FAINT)
-                        dpg.add_text("시뮬레이터 상태")
+                        self._bold(dpg.add_text("시뮬레이터 상태"))
                         dpg.add_spacer(height=8)
                         dpg.add_text("○ 확인 전 · 연결하면 상태를 표시합니다", tag="st_sim",
                                      color=C_MUTED, wrap=card_w - 30)
                     with dpg.child_window(tag="card_2", width=card_w, height=card_h, border=True):
                         dpg.add_text("STEP 02", color=C_FAINT)
-                        dpg.add_text("연결")
+                        self._bold(dpg.add_text("연결"))
                         dpg.add_spacer(height=8)
                         with dpg.group(horizontal=True):
                             dpg.add_input_text(tag="in_host", default_value=DEFAULT_HOST, width=220)
@@ -207,7 +229,7 @@ class SimControlApp:
                         dpg.add_text("", tag="st_connect", color=C_MUTED, wrap=card_w - 30)
                     with dpg.child_window(tag="card_3", width=card_w, height=card_h, border=True):
                         dpg.add_text("STEP 03", color=C_FAINT)
-                        dpg.add_text("시나리오 선택")
+                        self._bold(dpg.add_text("시나리오 선택"))
                         dpg.add_spacer(height=8)
                         with dpg.group(tag="grp_not_connected"):
                             dpg.add_text("연결하면 지금 열린 시나리오가 보입니다.", color=C_MUTED)
@@ -478,7 +500,9 @@ class SimControlApp:
     def _add_log_row(self, e: log_store.LogEntry) -> None:
         color = LEVEL_COLORS.get(e.level, C_MUTED)
         with dpg.table_row(parent="log_table"):
-            dpg.add_text(e.stamp, color=C_FAINT)
+            stamp = dpg.add_text(e.stamp, color=C_FAINT)
+            if self.mono_font:
+                dpg.bind_item_font(stamp, self.mono_font)
             dpg.add_text(e.level, color=color)
             dpg.add_text(e.source, color=C_MUTED)
             dpg.add_text(e.text, color=C_TEXT if e.level == "INFO" else color)
