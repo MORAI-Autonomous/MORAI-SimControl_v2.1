@@ -386,7 +386,8 @@ class ViewArea:
             dpg.delete_item(tbl, children_only=True, slot=1)
             for n, r in enumerate(rows):
                 with dpg.table_row(parent=tbl):
-                    dpg.add_text(r["name"], color=C_MUTED)
+                    # variable_name keeps the group (location.x vs rotation.x); the short name repeats.
+                    dpg.add_text(r["variable_name"] or r["name"], color=C_MUTED)
                     dpg.add_text("-", tag=view.tag(f"f{n}"))
                     dpg.add_text(str(r.get("type", "")), color=C_FAINT)
             view.row_names = names
@@ -465,7 +466,8 @@ class ViewArea:
             cols = 2
         else:
             shown = open_slots
-            cols = 2
+            # Fewer views than the grid holds: let them grow instead of leaving empty cells.
+            cols = 1 if len(shown) <= 1 else 2
         rows = max(1, (len(shown) + cols - 1) // cols) if shown else 1
         width = getattr(self, "width", 900)
         height = getattr(self, "height", 600)
