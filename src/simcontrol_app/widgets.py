@@ -67,18 +67,26 @@ def _texture(on: bool, enabled: bool) -> str:
 
 
 def add_switch(tag: str, label: str = "", default: bool = False,
-               callback: Optional[Callable[[bool], None]] = None, parent: int | str = 0) -> str:
-    _state[tag] = {"value": bool(default), "callback": callback, "enabled": True}
+               callback: Optional[Callable[[bool], None]] = None, parent: int | str = 0,
+               off_label: str = "") -> str:
+    """off_label: a two-way switch ("한 번 ⬤ 주기"); off_label sits on the left, label on the right,
+    and the active side is drawn bright."""
+    _state[tag] = {"value": bool(default), "callback": callback, "enabled": True, "two_way": bool(off_label)}
     tex = _texture(bool(default), True)
     for other in ((True, True), (False, True), (True, False), (False, False)):
         _texture(*other)
     kwargs = {"parent": parent} if parent else {}
     with dpg.group(horizontal=True, tag=tag, **kwargs):
+        if off_label:
+            dpg.add_button(label=off_label, tag=f"{tag}_off", callback=lambda s, a, u: _set_from_click(u, False),
+                           user_data=tag)
+            dpg.bind_item_theme(f"{tag}_off", _label_theme())
         dpg.add_image_button(tex, tag=f"{tag}_btn", width=TRACK_W, height=TRACK_H,
                              callback=lambda s, a, u: _toggle(u), user_data=tag)
         dpg.bind_item_theme(f"{tag}_btn", "th_switch")
         if label:
-            dpg.add_button(label=label, tag=f"{tag}_label", callback=lambda s, a, u: _toggle(u), user_data=tag)
+            click = (lambda s, a, u: _set_from_click(u, True)) if off_label else (lambda s, a, u: _toggle(u))
+            dpg.add_button(label=label, tag=f"{tag}_label", callback=click, user_data=tag)
             dpg.bind_item_theme(f"{tag}_label", _label_theme())
     _draw(tag)
     return tag
@@ -118,6 +126,51 @@ def _toggle(tag: str) -> None:
         st["callback"](st["value"])
 
 
+def _set_from_click(tag: str, value: bool) -> None:
+    st = _state.get(tag)
+    if st is not None and st["value"] != value:
+        _toggle(tag)
+
+
 def _draw(tag: str) -> None:
     st = _state[tag]
-    dpg.configure_item(f"{tag}_btn", texture_tag=_texture(st["value"], st["enabled"]))
+    # A two-way switch keeps its track blue: both sides are valid choices, not on/off.
+    on_look = True if st.get("two_way") else st["value"]
+    tex = _texture(on_look, st["enabled"]) if not st.get("two_way") else _two_way_texture(st["value"], st["enabled"])
+    dpg.configure_item(f"{tag}_btn", texture_tag=tex)
+    if st.get("two_way"):
+        bright, dim = C_LABEL, C_DISABLED
+        _label_color(f"{tag}_off", dim if st["value"] else bright)
+        _label_color(f"{tag}_label", bright if st["value"] else dim)
+
+
+def _two_way_texture(right: bool, enabled: bool) -> str:
+    key = f"switch2_tex_{int(right)}{int(enabled)}"
+    if key not in _textures:
+        _texture(True, True)  # makes the registry and theme
+        img = _render(True, enabled)
+        if not right:
+            # Same blue track, knob on the left.
+            img = _render_knob_left(enabled)
+        dpg.add_static_texture(TRACK_W, TRACK_H, img, tag=key, parent="switch_tex_registry")
+        _textures[key] = key
+    return _textures[key]
+
+
+def _render_knob_left(enabled: bool) -> np.ndarray:
+    img = _render(True, enabled).reshape(TRACK_H, TRACK_W, 4)
+    return img[:, ::-1, :].ravel()
+
+
+def _label_color(tag: str, color) -> None:
+    if not dpg.does_item_exist(tag):
+        return
+    theme = f"th_switch_label_{color[0]}"
+    if not dpg.does_item_exist(theme):
+        with dpg.theme(tag=theme):
+            with dpg.theme_component(dpg.mvButton):
+                for col in (dpg.mvThemeCol_Button, dpg.mvThemeCol_ButtonHovered, dpg.mvThemeCol_ButtonActive):
+                    dpg.add_theme_color(col, (0, 0, 0, 0))
+                dpg.add_theme_color(dpg.mvThemeCol_Text, color)
+                dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 2, 2)
+    dpg.bind_item_theme(tag, theme)

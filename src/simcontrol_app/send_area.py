@@ -18,6 +18,7 @@ import dearpygui.dearpygui as dpg
 from receivers.template_parser import TemplateParser
 from simcontrol_app import log_store
 from simcontrol_app.message_receiver import MessageReceiver
+from simcontrol_app.widgets import add_switch, set_switch
 from transport.commands import build_udp_payload
 from utils import ui_queue
 from utils.template_paths import resolve_template_path
@@ -29,8 +30,6 @@ C_PASS = (52, 209, 127)
 C_WARN = (255, 191, 77)
 C_FAIL = (255, 97, 102)
 
-SEND_MODES = [("once", "한 번"), ("rate", "주기")]
-INPUT_MODES = [("slider", "슬라이더"), ("keys", "키보드")]
 CS_EXTERNAL = "VEHICLE_CONTROL_SOURCE_EXTERNAL_AD"
 CS_NAMES = {0: "UNSPECIFIED", 1: "NONE", 2: "INTERNAL_AI", 3: "MANUAL", 4: "EXTERNAL_AD"}
 DEFAULT_HZ = 50
@@ -117,17 +116,15 @@ class SendArea:
                                            callback=self._fix_control_source)
                         with dpg.group(horizontal=True):
                             dpg.add_text("송신", color=C_MUTED)
-                            for key, label in SEND_MODES:
-                                dpg.add_button(tag=f"sa_send_{key}", label=label, width=80,
-                                               callback=lambda s, a, u: self._set_send_mode(u), user_data=key)
+                            add_switch("sa_sw_send", "주기", off_label="한 번", default=True,
+                                       callback=lambda on: self._set_send_mode("rate" if on else "once"))
                             dpg.add_input_int(tag="sa_hz", default_value=DEFAULT_HZ, width=150, min_value=1,
                                               max_value=100, min_clamped=True, max_clamped=True)
                             dpg.add_text("Hz", tag="sa_hz_unit", color=C_MUTED)
                             dpg.add_spacer(width=24)
                             dpg.add_text("입력", color=C_MUTED)
-                            for key, label in INPUT_MODES:
-                                dpg.add_button(tag=f"sa_input_{key}", label=label, width=100,
-                                               callback=lambda s, a, u: self._set_input_mode(u), user_data=key)
+                            add_switch("sa_sw_input", "키보드", off_label="슬라이더", default=False,
+                                       callback=lambda on: self._set_input_mode("keys" if on else "slider"))
                         dpg.add_text("", tag="sa_mode_help", color=C_FAINT, wrap=700)
                         dpg.add_group(tag="sa_fields")
                         with dpg.group(horizontal=True):
@@ -269,10 +266,8 @@ class SendArea:
         self._refresh_modes()
 
     def _refresh_modes(self) -> None:
-        for key, _ in SEND_MODES:
-            dpg.bind_item_theme(f"sa_send_{key}", "th_selected" if key == self.send_mode else 0)
-        for key, _ in INPUT_MODES:
-            dpg.bind_item_theme(f"sa_input_{key}", "th_selected" if key == self.input_mode else 0)
+        set_switch("sa_sw_send", self.send_mode == "rate")
+        set_switch("sa_sw_input", self.input_mode == "keys")
         rate = self.send_mode == "rate"
         dpg.configure_item("sa_hz", show=rate)
         dpg.configure_item("sa_hz_unit", show=rate)
