@@ -247,6 +247,20 @@ class PlaceTab:
             dpg.configure_item("pt_status", color=C_PASS)
         self._draw_list()
 
+    def on_status(self, status: Dict[str, Any]) -> None:
+        """Temporary objects go with the run: drop them from the list when the run stops or the mode changes."""
+        key = (status.get("mode", ""), status.get("state", ""), status.get("scenario_name", ""))
+        prev, self._last_status = getattr(self, "_last_status", None), key
+        if prev is None or prev == key:
+            return
+        running = ("SCENARIO_STATE_PLAYING", "SCENARIO_STATE_PAUSED")
+        ended = prev[0] != key[0] or prev[2] != key[2] or (prev[1] in running and key[1] not in running)
+        gone = [p for p in self.placed if p.temporary] if ended else []
+        if gone:
+            self.placed = [p for p in self.placed if not p.temporary]
+            log_store.info("보내기", f"실행이 끝나 임시 객체 {len(gone)}개가 사라졌습니다")
+            self._draw_list()
+
     # ---- list -------------------------------------------------------------------
 
     def _draw_list(self) -> None:

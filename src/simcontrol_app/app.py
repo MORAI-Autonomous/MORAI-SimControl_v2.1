@@ -80,7 +80,7 @@ def _write_error_log(text: str) -> None:
         pass
 
 
-TB_CTRL_W = 150  # playback buttons, kept at the right edge
+TB_CTRL_W = 330  # play/pause, stop and the run state, kept at the right edge
 TB_HOME_W = 56  # back-to-connection button at the left edge
 
 
@@ -331,18 +331,19 @@ class SimControlApp:
                 dpg.add_spacer(width=8)
                 with dpg.child_window(tag="tb_info", width=600, height=40, border=False, no_scrollbar=True):
                     with dpg.group(horizontal=True):
-                        dpg.add_text("●", tag="tb_dot", color=C_PASS)
-                        dpg.add_text("", tag="tb_state")
-                        dpg.add_text("|", color=C_FAINT)
                         dpg.add_text("", tag="tb_scenario")
                         dpg.add_text("", tag="tb_time", color=C_MUTED)
                         dpg.add_text("|", color=C_FAINT)
                         dpg.add_text("", tag="tb_conn", color=C_MUTED)
                 with dpg.child_window(tag="tb_ctrl", width=TB_CTRL_W, height=40, border=False, no_scrollbar=True):
                     with dpg.group(horizontal=True):
-                        dpg.add_button(label="▶", width=40, callback=lambda: self._control("SCENARIO_ACTION_START"))
-                        dpg.add_button(label="||", width=40, callback=self._pause_resume)
+                        # Play and pause share one button (▶ / ||); the state text sits after the buttons so
+                        # its length never moves them.
+                        dpg.add_button(tag="tb_play", label="▶", width=40, callback=self._play_pause)
                         dpg.add_button(label="■", width=40, callback=lambda: self._control("SCENARIO_ACTION_STOP"))
+                        dpg.add_spacer(width=6)
+                        dpg.add_text("●", tag="tb_dot", color=C_MUTED)
+                        dpg.add_text("", tag="tb_state")
         with dpg.group(horizontal=True, tag="work_body"):
             with dpg.child_window(tag="nav", width=200, border=False):
                 dpg.add_text("작업 영역", color=C_FAINT)
@@ -533,6 +534,9 @@ class SimControlApp:
         mode = {"SCENARIO_MODE_EDIT": "편집 모드", "SCENARIO_MODE_PLAY": "재생 모드"}.get(status.get("mode", ""), "")
         dpg.set_value("tb_state", f"{mode} · {label}" if mode else label)
         dpg.configure_item("tb_state", color=color)
+        dpg.configure_item("tb_dot", color=color)
+        dpg.configure_item("tb_play", label="||" if state == "SCENARIO_STATE_PLAYING" else "▶")
+        self.send_area.place.on_status(status)
         dpg.set_value("tb_time", self._time_text(tm))
 
     @staticmethod
@@ -567,9 +571,10 @@ class SimControlApp:
         _run_async(run, lambda _r: log_store.info("재생", action.replace("SCENARIO_ACTION_", "")),
                    lambda e: log_store.error("재생", f"{action} 실패: {e}"))
 
-    def _pause_resume(self) -> None:
-        paused = self.status.get("state") == "SCENARIO_STATE_PAUSED"
-        self._control("SCENARIO_ACTION_RESUME" if paused else "SCENARIO_ACTION_PAUSE")
+    def _play_pause(self) -> None:
+        # START also resumes a paused run (see _control)
+        playing = self.status.get("state") == "SCENARIO_STATE_PLAYING"
+        self._control("SCENARIO_ACTION_PAUSE" if playing else "SCENARIO_ACTION_START")
 
     # ---- areas --------------------------------------------------------------
 
