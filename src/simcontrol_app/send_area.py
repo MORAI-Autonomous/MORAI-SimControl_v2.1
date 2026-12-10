@@ -19,6 +19,7 @@ from receivers.template_parser import TemplateParser
 from simcontrol_app import log_store
 from simcontrol_app.message_receiver import MessageReceiver
 from simcontrol_app.widgets import add_switch, set_switch
+from simcontrol_app.place_tab import PlaceTab
 from transport.commands import build_udp_payload
 from utils import ui_queue
 from utils.template_paths import resolve_template_path
@@ -88,15 +89,16 @@ class SendArea:
         self._fb_message: Optional[Dict[str, Any]] = None
         self._fb_port = 0
         self._last_ui = 0.0
+        self.tab = "veh"
+        self.place = PlaceTab(call, is_connected)
 
     # ---- build --------------------------------------------------------------
 
     def build(self, parent: int | str) -> None:
-        with dpg.group(parent=parent):
+        with dpg.group(parent=parent, tag="sa_root"):
             with dpg.group(horizontal=True):
-                dpg.add_button(tag="sa_tab_veh", label="차량 제어")
-                dpg.bind_item_theme("sa_tab_veh", "th_selected")
-                dpg.add_button(label="객체 배치 (다음 단계)", enabled=False)
+                dpg.add_button(tag="sa_tab_veh", label="차량 제어", callback=lambda: self._set_tab("veh"))
+                dpg.add_button(tag="sa_tab_place", label="객체 배치", callback=lambda: self._set_tab("place"))
                 dpg.add_spacer(width=24)
                 dpg.add_button(tag="sa_btn_stop_all", label="■ 모두 멈추기 (제어 0)", callback=self.stop_all)
                 dpg.bind_item_theme("sa_btn_stop_all", "th_danger")
@@ -156,10 +158,20 @@ class SendArea:
                                     dpg.add_text("-", tag=f"sa_fb_sent_{key}")
                                     dpg.add_text("-", tag=f"sa_fb_val_{key}")
         self._set_send_mode("rate")
+        self.place.build("sa_root")
+        self._set_tab("veh")
+
+    def _set_tab(self, tab: str) -> None:
+        self.tab = tab
+        dpg.bind_item_theme("sa_tab_veh", "th_selected" if tab == "veh" else 0)
+        dpg.bind_item_theme("sa_tab_place", "th_selected" if tab == "place" else 0)
+        dpg.configure_item("sa_body", show=tab == "veh")
+        self.place.show(tab == "place")
 
     def set_size(self, width: int, height: int) -> None:
         dpg.configure_item("sa_left", height=height - 50)
         dpg.configure_item("sa_right", width=width - 320 - 16, height=height - 50)
+        self.place.set_size(width, height)
 
     # ---- targets ------------------------------------------------------------
 
