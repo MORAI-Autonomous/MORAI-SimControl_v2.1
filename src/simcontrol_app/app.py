@@ -8,6 +8,8 @@ All simulator calls run on worker threads; results come back through utils.ui_qu
 """
 
 import os
+import sys
+import traceback
 from pathlib import Path
 import threading
 import time
@@ -65,6 +67,16 @@ def _first_existing(paths) -> str:
         if os.path.exists(path):
             return str(path)
     return ""
+
+
+def _write_error_log(text: str) -> None:
+    try:
+        log_dir = Path(__file__).resolve().parents[2] / "logs"
+        log_dir.mkdir(exist_ok=True)
+        with open(log_dir / "simcontrol_error.log", "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
+    except OSError:
+        pass
 
 
 class SimLink:
@@ -571,11 +583,21 @@ class SimControlApp:
         dpg.show_viewport()
         self._apply_layout()
         log_store.info("앱", "SimControl 시작")
+        last_error = ""
         while dpg.is_dearpygui_running():
-            ui_queue.drain()
-            self._pump_log()
-            self.view_area.tick()
-            self.send_area.tick(self.area == "send")
+            # An exception here used to end the loop and leave a frozen window; report it and keep going.
+            try:
+                ui_queue.drain()
+                self._pump_log()
+                self.view_area.tick()
+                self.send_area.tick(self.area == "send")
+            except Exception:
+                text = traceback.format_exc()
+                if text != last_error:
+                    last_error = text
+                    print(text, file=sys.stderr)
+                    log_store.error("앱", text.strip().splitlines()[-1])
+                    _write_error_log(text)
             dpg.render_dearpygui_frame()
         self._poll_stop.set()
         self.view_area.stop_all()

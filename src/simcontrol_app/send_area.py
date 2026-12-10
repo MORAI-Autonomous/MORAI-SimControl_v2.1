@@ -33,7 +33,7 @@ MODES = [("once", "한 번"), ("rate", "주기 송신"), ("keys", "키보드 운
 MODE_HELP = {
     "once": "현재 값을 한 번 보냅니다.",
     "rate": "멈출 때까지 정한 주기로 계속 보냅니다. 값을 바꾸면 바로 반영됩니다.",
-    "keys": "W 가속 · S 제동 · A/D 조향. 키를 떼면 0 으로 돌아갑니다. 이 창이 앞에 있을 때만 동작합니다.",
+    "keys": "[▶ 키보드 운전 시작] 을 누른 뒤 W 가속 · S 제동 · A/D 조향. 키를 떼면 0 으로 돌아갑니다. 이 창이 앞에 있을 때만 동작합니다.",
 }
 DEFAULT_HZ = 50
 FEEDBACK_KEYS = ["throttle", "brake", "steer_angle", "local_velocity.x", "control_source"]
@@ -116,13 +116,13 @@ class SendArea:
                                 dpg.add_button(tag=f"sa_mode_{key}", label=label,
                                                callback=lambda s, a, u: self._set_mode(u), user_data=key)
                             dpg.add_text("주기", color=C_MUTED)
-                            dpg.add_input_int(tag="sa_hz", default_value=DEFAULT_HZ, width=90, min_value=1,
+                            dpg.add_input_int(tag="sa_hz", default_value=DEFAULT_HZ, width=150, min_value=1,
                                               max_value=100, min_clamped=True, max_clamped=True)
                             dpg.add_text("Hz", color=C_MUTED)
                         dpg.add_text("", tag="sa_mode_help", color=C_FAINT, wrap=700)
                         dpg.add_group(tag="sa_fields")
                         with dpg.group(horizontal=True):
-                            dpg.add_button(tag="sa_btn_send", label="▶ 시작", width=140, callback=self._on_send)
+                            dpg.add_button(tag="sa_btn_send", label="▶ 시작", width=200, callback=self._on_send)
                             dpg.bind_item_theme("sa_btn_send", "th_primary")
                             dpg.add_button(label="값 0 으로", callback=self._zero_values)
                             dpg.add_text("대기", tag="sa_send_info", color=C_MUTED)
@@ -251,7 +251,10 @@ class SendArea:
         for key, _ in MODES:
             dpg.bind_item_theme(f"sa_mode_{key}", "th_selected" if key == mode else 0)
         dpg.set_value("sa_mode_help", MODE_HELP[mode])
-        dpg.configure_item("sa_btn_send", label="보내기" if mode == "once" else "▶ 시작")
+        dpg.configure_item("sa_btn_send", label=self._start_label())
+
+    def _start_label(self) -> str:
+        return {"once": "보내기", "keys": "▶ 키보드 운전 시작"}.get(self.mode, "▶ 시작")
 
     def _payload(self) -> bytes:
         with self._lock:
@@ -306,7 +309,7 @@ class SendArea:
             if self.target is not None:
                 log_store.info("보내기", f"{self.target.name} 송신 멈춤 · {self.sent}개 보냄")
         if dpg.does_item_exist("sa_btn_send"):
-            dpg.configure_item("sa_btn_send", label="보내기" if self.mode == "once" else "▶ 시작")
+            dpg.configure_item("sa_btn_send", label=self._start_label())
 
     def stop_all(self) -> None:
         """Stop the periodic sender and send one all-zero command, so the vehicle does not keep the last input."""
@@ -377,7 +380,12 @@ class SendArea:
             return
         self._last_ui = now
         if self._sending.is_set():
-            dpg.set_value("sa_send_info", f"보낸 메시지 {self.sent:,} · {int(dpg.get_value('sa_hz'))} Hz")
+            text = f"보낸 메시지 {self.sent:,} · {int(dpg.get_value('sa_hz'))} Hz"
+            if self.mode == "keys":
+                pressed = [k for k, code in (("W", dpg.mvKey_W), ("A", dpg.mvKey_A), ("S", dpg.mvKey_S),
+                                             ("D", dpg.mvKey_D)) if dpg.is_key_down(code)]
+                text += " · 누른 키 " + ("".join(pressed) or "없음")
+            dpg.set_value("sa_send_info", text)
             dpg.configure_item("sa_send_info", color=C_PASS)
         else:
             dpg.set_value("sa_send_info", "대기")
