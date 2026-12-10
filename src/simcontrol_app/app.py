@@ -23,6 +23,8 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 20000
 POLL_SEC = 1.0
 LOG_ROWS_MAX = 500
+BODY_PX = 21
+TITLE_PX = 36
 
 # MORAI dark palette.
 C_BG = (23, 22, 27)
@@ -31,8 +33,8 @@ C_WELL = (29, 28, 33)
 C_BORDER = (52, 51, 60)
 C_ACCENT = (52, 123, 255)
 C_TEXT = (231, 232, 238)
-C_MUTED = (154, 155, 166)
-C_FAINT = (107, 108, 120)
+C_MUTED = (178, 179, 190)
+C_FAINT = (140, 141, 152)
 C_PASS = (52, 209, 127)
 C_WARN = (255, 191, 77)
 C_FAIL = (255, 97, 102)
@@ -131,11 +133,11 @@ class SimControlApp:
                      "/usr/share/fonts/truetype/nanum/NanumGothic.ttf"):
             if os.path.exists(path):
                 with dpg.font_registry():
-                    with dpg.font(path, 17) as font:
+                    with dpg.font(path, BODY_PX) as font:
                         dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
                         dpg.add_font_range_hint(dpg.mvFontRangeHint_Korean)
                         dpg.add_font_range(0x2000, 0x27FF)
-                    with dpg.font(path, 30) as title_font:
+                    with dpg.font(path, TITLE_PX) as title_font:
                         dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
                         dpg.add_font_range_hint(dpg.mvFontRangeHint_Korean)
                 dpg.bind_font(font)
@@ -173,7 +175,7 @@ class SimControlApp:
                 dpg.add_theme_color(dpg.mvThemeCol_Text, (168, 197, 255))
 
     def _build_start(self) -> None:
-        card_w, card_h = 420, 300
+        card_w, card_h = 460, 320
         dpg.add_spacer(height=24)
         with dpg.group(horizontal=True):
             dpg.add_spacer(width=40)
@@ -213,8 +215,16 @@ class SimControlApp:
                                            callback=self._enter_workspace)
                             dpg.bind_item_theme("btn_enter", "th_primary")
                             with dpg.collapsing_header(label="다른 Suite 열기", default_open=False):
-                                dpg.add_input_text(tag="in_suite", hint="Suite 경로", width=-1)
-                                dpg.add_button(label="열고 시작", width=-1, callback=self._on_open_suite)
+                                with dpg.group(horizontal=True):
+                                    dpg.add_input_text(tag="in_suite", hint="Suite 경로 (.msuite)", width=-90)
+                                    dpg.add_button(label="찾기", width=-1, callback=lambda: dpg.show_item("dlg_suite"))
+                                dpg.add_button(tag="btn_open_suite", label="열고 시작", width=-1, height=36,
+                                               callback=self._on_open_suite)
+                                dpg.add_text("", tag="st_suite", color=C_MUTED, wrap=card_w - 30)
+        with dpg.file_dialog(tag="dlg_suite", show=False, modal=True, width=760, height=480,
+                             callback=lambda s, a: dpg.set_value("in_suite", a.get("file_path_name", ""))):
+            dpg.add_file_extension(".msuite", color=C_ACCENT)
+            dpg.add_file_extension(".*")
 
     def _build_workspace(self) -> None:
         with dpg.child_window(tag="topbar", height=52, border=False):
@@ -227,7 +237,7 @@ class SimControlApp:
                 dpg.add_text("", tag="tb_time", color=C_MUTED)
                 dpg.add_spacer(width=20)
                 dpg.add_button(label="▶", width=36, callback=lambda: self._control("SCENARIO_ACTION_START"))
-                dpg.add_button(label="❚❚", width=36, callback=self._pause_resume)
+                dpg.add_button(label="||", width=36, callback=self._pause_resume)
                 dpg.add_button(label="■", width=36, callback=lambda: self._control("SCENARIO_ACTION_STOP"))
                 dpg.add_spacer(width=20)
                 dpg.add_button(label="연결 화면", callback=self._to_start)
@@ -245,7 +255,7 @@ class SimControlApp:
                         dpg.add_text("(기존 기능을 이 영역으로 옮길 예정)", color=C_FAINT)
         with dpg.child_window(tag="drawer", border=False):
             with dpg.group(horizontal=True):
-                dpg.add_button(tag="btn_drawer", label="▾ 로그", callback=self._toggle_drawer)
+                dpg.add_button(tag="btn_drawer", label="▼ 로그", callback=self._toggle_drawer)
                 dpg.add_combo(("ALL", "INFO", "WARN", "ERROR"), default_value="ALL", width=90,
                               callback=lambda s, a: self._set_log_filter(level=a))
                 dpg.add_input_text(hint="검색", width=220, callback=lambda s, a: self._set_log_filter(text=a))
@@ -275,7 +285,7 @@ class SimControlApp:
 
     def _toggle_drawer(self) -> None:
         self.drawer_open = not self.drawer_open
-        dpg.configure_item("btn_drawer", label="▾ 로그" if self.drawer_open else "▸ 로그")
+        dpg.configure_item("btn_drawer", label="▼ 로그" if self.drawer_open else "▶ 로그")
         self._apply_layout()
 
     # ---- start screen -------------------------------------------------------
@@ -318,13 +328,26 @@ class SimControlApp:
         self._to_start()
 
     def _on_open_suite(self) -> None:
-        path = dpg.get_value("in_suite").strip().replace("\\", "/")
+        # Paths copied from Explorer ("Copy as path") come wrapped in quotes.
+        path = dpg.get_value("in_suite").strip().strip('"').strip("'").strip().replace("\\", "/")
         if not path:
             return
+        dpg.set_value("in_suite", path)
+        dpg.configure_item("btn_open_suite", enabled=False)
+        dpg.set_value("st_suite", "여는 중… 맵 로딩에 시간이 걸릴 수 있습니다")
         log_store.info("시나리오", f"Suite 여는 중: {path}")
-        _run_async(lambda: self.link.call("OpenSuite", path=path),
-                   lambda _r: self._enter_workspace(),
-                   lambda e: log_store.error("시나리오", f"OpenSuite 실패: {e}"))
+
+        def done(_r: Any) -> None:
+            dpg.configure_item("btn_open_suite", enabled=True)
+            dpg.set_value("st_suite", "")
+            self._enter_workspace()
+
+        def failed(e: Exception) -> None:
+            dpg.configure_item("btn_open_suite", enabled=True)
+            dpg.set_value("st_suite", f"열기 실패: {e}")
+            log_store.error("시나리오", f"OpenSuite 실패: {e}")
+
+        _run_async(lambda: self.link.call("OpenSuite", path=path), done, failed)
 
     def _enter_workspace(self) -> None:
         dpg.configure_item("start_win", show=False)
