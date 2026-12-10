@@ -179,8 +179,8 @@ class SimControlApp:
                 dpg.add_theme_color(dpg.mvThemeCol_Border, C_BORDER)
                 dpg.add_theme_color(dpg.mvThemeCol_Text, C_TEXT)
                 dpg.add_theme_color(dpg.mvThemeCol_TextDisabled, C_FAINT)
-                dpg.add_theme_color(dpg.mvThemeCol_Button, C_SURFACE)
-                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (58, 57, 68))
+                dpg.add_theme_color(dpg.mvThemeCol_Button, (55, 54, 66))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (72, 71, 86))
                 dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, C_ACCENT)
                 dpg.add_theme_color(dpg.mvThemeCol_Header, (38, 56, 92))
                 dpg.add_theme_color(dpg.mvThemeCol_HeaderHovered, (48, 70, 115))
@@ -190,6 +190,7 @@ class SimControlApp:
                 dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 5)
                 dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 10, 6)
                 dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 8, 8)
+                dpg.add_theme_style(dpg.mvStyleVar_CellPadding, 10, 4)
         dpg.bind_theme(theme)
         with dpg.theme(tag="th_primary"):
             with dpg.theme_component(dpg.mvButton):
@@ -254,18 +255,20 @@ class SimControlApp:
 
     def _build_workspace(self) -> None:
         with dpg.child_window(tag="topbar", height=52, border=False):
+            # Playback controls come first so changing status text never moves them.
             with dpg.group(horizontal=True):
+                dpg.add_button(label="▶", width=40, callback=lambda: self._control("SCENARIO_ACTION_START"))
+                dpg.add_button(label="||", width=40, callback=self._pause_resume)
+                dpg.add_button(label="■", width=40, callback=lambda: self._control("SCENARIO_ACTION_STOP"))
+                dpg.add_spacer(width=16)
                 dpg.add_text("●", tag="tb_dot", color=C_PASS)
-                dpg.add_text("", tag="tb_conn")
+                dpg.add_text("", tag="tb_state")
                 dpg.add_text("|", color=C_FAINT)
                 dpg.add_text("", tag="tb_scenario")
-                dpg.add_text("", tag="tb_state")
                 dpg.add_text("", tag="tb_time", color=C_MUTED)
-                dpg.add_spacer(width=20)
-                dpg.add_button(label="▶", width=36, callback=lambda: self._control("SCENARIO_ACTION_START"))
-                dpg.add_button(label="||", width=36, callback=self._pause_resume)
-                dpg.add_button(label="■", width=36, callback=lambda: self._control("SCENARIO_ACTION_STOP"))
-                dpg.add_spacer(width=20)
+                dpg.add_text("|", color=C_FAINT)
+                dpg.add_text("", tag="tb_conn", color=C_MUTED)
+                dpg.add_spacer(width=16)
                 dpg.add_button(label="연결 화면", callback=self._to_start)
         with dpg.group(horizontal=True, tag="work_body"):
             with dpg.child_window(tag="nav", width=200, border=False):

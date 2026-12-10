@@ -54,6 +54,12 @@ C_ACCENT = (52, 123, 255)
 C_ACCENT_TEXT = (168, 197, 255)
 
 
+def short_field_name(name: str) -> str:
+    """Last two path parts (chassis_location.x), so long group prefixes do not crowd the table."""
+    parts = name.split(".")
+    return ".".join(parts[-2:]) if len(parts) > 2 else name
+
+
 def stream_kind(template: str) -> str:
     low = template.lower()
     if "camera" in low:
@@ -200,7 +206,9 @@ class ViewArea:
                         dpg.add_spacer(height=4)
                         dpg.add_text(f"수신 간격 (최근 {WINDOW_SEC:.0f} s)", color=C_MUTED)
                         self._build_kv("va_int", INTERVAL_ROWS)
-                        dpg.add_spacer(height=4)
+                        dpg.add_spacer(height=6)
+                        dpg.add_separator()
+                        dpg.add_text("동작", color=C_MUTED)
                         dpg.add_button(tag="va_btn_freeze_one", label="프레임 정지", width=-1,
                                        callback=self._toggle_freeze_selected)
                         dpg.add_button(tag="va_btn_save", label="프레임 저장 (PNG)", width=-1, callback=self._save_selected)
@@ -229,7 +237,7 @@ class ViewArea:
             dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225)
             with dpg.table(tag=f"view{i}_tbl", header_row=True, row_background=True, scrollY=True,
                            policy=dpg.mvTable_SizingStretchProp, height=225, show=False):
-                dpg.add_table_column(label="필드", init_width_or_weight=1.2)
+                dpg.add_table_column(label="필드", init_width_or_weight=1.6)
                 dpg.add_table_column(label="값", init_width_or_weight=1.0)
                 dpg.add_table_column(label="타입", init_width_or_weight=0.5)
             with dpg.item_handler_registry(tag=f"view{i}_handlers"):
@@ -386,8 +394,7 @@ class ViewArea:
             dpg.delete_item(tbl, children_only=True, slot=1)
             for n, r in enumerate(rows):
                 with dpg.table_row(parent=tbl):
-                    # variable_name keeps the group (location.x vs rotation.x); the short name repeats.
-                    dpg.add_text(r["variable_name"] or r["name"], color=C_MUTED)
+                    dpg.add_text(short_field_name(r["variable_name"] or r["name"]), color=C_MUTED)
                     dpg.add_text("-", tag=view.tag(f"f{n}"))
                     dpg.add_text(str(r.get("type", "")), color=C_FAINT)
             view.row_names = names
