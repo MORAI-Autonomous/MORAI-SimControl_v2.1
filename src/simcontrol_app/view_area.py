@@ -352,6 +352,13 @@ class ViewArea:
         if dpg.is_item_shown("va_sources"):
             self._fill_sources(self.streams)
 
+    def message_on_port(self, port: int) -> Optional[Dict[str, Any]]:
+        """Latest decoded message of an open message view on this port (None if none is open)."""
+        for v in self.views:
+            if v is not None and not v.stream.is_camera and v.stream.port == port:
+                return v.message or {}
+        return None
+
     def stop_all(self) -> None:
         for i in range(MAX_VIEWS):
             self.close_view(i)

@@ -19,6 +19,7 @@ from transport import proto_client
 from utils import ui_queue
 from simcontrol_app import log_store
 from simcontrol_app.view_area import ViewArea
+from simcontrol_app.send_area import SendArea
 
 TITLE = "MORAI SimControl"
 DEFAULT_HOST = "127.0.0.1"
@@ -118,6 +119,8 @@ class SimControlApp:
     def __init__(self) -> None:
         self.link = SimLink()
         self.view_area = ViewArea(self.link.call, lambda: self.link.connected)
+        self.send_area = SendArea(self.link.call, lambda: self.link.connected,
+                                  lambda: dpg.get_value("in_host").strip(), self.view_area.message_on_port)
         self.summary: Dict[str, Any] = {}
         self.status: Dict[str, Any] = {}
         self.area = "view"
@@ -196,6 +199,11 @@ class SimControlApp:
             with dpg.theme_component(dpg.mvButton):
                 dpg.add_theme_color(dpg.mvThemeCol_Button, C_ACCENT)
                 dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (80, 145, 255))
+        with dpg.theme(tag="th_danger"):
+            with dpg.theme_component(dpg.mvButton):
+                dpg.add_theme_color(dpg.mvThemeCol_Button, (120, 36, 40))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (160, 48, 54))
+                dpg.add_theme_color(dpg.mvThemeCol_Text, (255, 210, 210))
         with dpg.theme(tag="th_selected"):
             with dpg.theme_component(dpg.mvButton):
                 dpg.add_theme_color(dpg.mvThemeCol_Button, (38, 56, 92))
@@ -282,6 +290,9 @@ class SimControlApp:
                         if key == "view":
                             self.view_area.build(f"area_{key}")
                             continue
+                        if key == "send":
+                            self.send_area.build(f"area_{key}")
+                            continue
                         dpg.add_text(label)
                         dpg.add_text(desc, color=C_MUTED)
                         dpg.add_text("(기존 기능을 이 영역으로 옮길 예정)", color=C_FAINT)
@@ -328,6 +339,7 @@ class SimControlApp:
         dpg.configure_item("nav", height=body_h)
         dpg.configure_item("area_host", height=body_h)
         self.view_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
+        self.send_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         dpg.configure_item("drawer", height=drawer_h - 8)
         dpg.configure_item("log_table", show=self.drawer_open)
 
@@ -365,6 +377,7 @@ class SimControlApp:
     def _disconnect(self) -> None:
         self._poll_stop.set()
         self.view_area.stop_all()
+        self.send_area.shutdown()
         self.link.close()
         self.summary, self.status = {}, {}
         dpg.configure_item("btn_connect", label="연결")
@@ -495,6 +508,8 @@ class SimControlApp:
 
     def _select_area(self, key: str) -> None:
         self.area = key
+        if key == "send" and self.link.connected and not self.send_area.targets:
+            self.send_area.refresh()
         for k, _l, _d in AREAS:
             dpg.configure_item(f"area_{k}", show=(k == key))
             dpg.bind_item_theme(f"nav_{k}", "th_selected" if k == key else 0)
@@ -560,9 +575,11 @@ class SimControlApp:
             ui_queue.drain()
             self._pump_log()
             self.view_area.tick()
+            self.send_area.tick(self.area == "send")
             dpg.render_dearpygui_frame()
         self._poll_stop.set()
         self.view_area.stop_all()
+        self.send_area.shutdown()
         self.link.close()
         dpg.destroy_context()
 
