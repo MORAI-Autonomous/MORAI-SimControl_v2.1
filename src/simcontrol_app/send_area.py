@@ -30,6 +30,8 @@ C_PASS = (52, 209, 127)
 C_WARN = (255, 191, 77)
 C_FAIL = (255, 97, 102)
 
+# Keyboard driving: value sent while the key is held (W throttle, S brake, A/D steering, 0..1).
+KEY_MAX = [("throttle", "W 가속", 0.6), ("brake", "S 제동", 1.0), ("steer", "A/D 조향", 0.5)]
 CS_NAMES = {0: "UNSPECIFIED", 1: "NONE", 2: "INTERNAL_AI", 3: "MANUAL", 4: "EXTERNAL_AD"}
 DEFAULT_HZ = 50
 FEEDBACK_KEYS = ["throttle", "brake", "steer_angle", "local_velocity.x", "control_source"]
@@ -126,6 +128,13 @@ class SendArea:
                                 add_switch("sa_sw_input", "키보드", off_label="슬라이더", default=False,
                                            callback=lambda on: self._set_input_mode("keys" if on else "slider"))
                             dpg.add_text("", tag="sa_mode_help", color=C_FAINT, wrap=700)
+                            with dpg.group(horizontal=True, tag="sa_key_max", show=False):
+                                dpg.add_text("키보드 최대값", color=C_MUTED)
+                                for key, label, default in KEY_MAX:
+                                    dpg.add_text(label, color=C_MUTED)
+                                    dpg.add_input_float(tag=f"sa_kmax_{key}", default_value=default, width=130,
+                                                        step=0.1, format="%.2f", min_value=0.0, max_value=1.0,
+                                                        min_clamped=True, max_clamped=True)
                             dpg.add_group(tag="sa_fields")
                             with dpg.group(horizontal=True):
                                 dpg.add_button(tag="sa_btn_send", label="▶ 시작", width=200, callback=self._on_send)
@@ -275,6 +284,7 @@ class SendArea:
         rate = self.send_mode == "rate"
         dpg.configure_item("sa_hz", show=rate)
         dpg.configure_item("sa_hz_unit", show=rate)
+        dpg.configure_item("sa_key_max", show=rate and self.input_mode == "keys")
         if not rate:
             help_text = "현재 값을 한 번 보냅니다."
         elif self.input_mode == "keys":
@@ -378,9 +388,10 @@ class SendArea:
     # ---- keyboard -----------------------------------------------------------
 
     def _apply_keys(self) -> None:
+        kmax = {k: float(dpg.get_value(f"sa_kmax_{k}")) for k, _, _ in KEY_MAX}
         keys = {
-            "throttle": 0.6 if dpg.is_key_down(dpg.mvKey_W) else 0.0,
-            "brake": 1.0 if dpg.is_key_down(dpg.mvKey_S) else 0.0,
+            "throttle": kmax["throttle"] if dpg.is_key_down(dpg.mvKey_W) else 0.0,
+            "brake": kmax["brake"] if dpg.is_key_down(dpg.mvKey_S) else 0.0,
         }
         # Positive steering turns left (ROS REP-103), so A is + and D is -.
         steer = (1 if dpg.is_key_down(dpg.mvKey_A) else 0) - (1 if dpg.is_key_down(dpg.mvKey_D) else 0)
@@ -390,7 +401,7 @@ class SendArea:
                 val = keys[low]
             elif "steer" in low:
                 lo, hi = _field_range(key)
-                val = float(steer) * (hi if steer > 0 else -lo) * 0.5
+                val = float(steer) * (hi if steer > 0 else -lo) * kmax["steer"]
             else:
                 continue
             self._set_value(key, val)
