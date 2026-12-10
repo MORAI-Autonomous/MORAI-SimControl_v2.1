@@ -30,7 +30,6 @@ C_PASS = (52, 209, 127)
 C_WARN = (255, 191, 77)
 C_FAIL = (255, 97, 102)
 
-CS_EXTERNAL = "VEHICLE_CONTROL_SOURCE_EXTERNAL_AD"
 CS_NAMES = {0: "UNSPECIFIED", 1: "NONE", 2: "INTERNAL_AI", 3: "MANUAL", 4: "EXTERNAL_AD"}
 DEFAULT_HZ = 50
 FEEDBACK_KEYS = ["throttle", "brake", "steer_angle", "local_velocity.x", "control_source"]
@@ -115,8 +114,6 @@ class SendArea:
                             with dpg.group(horizontal=True):
                                 dpg.add_text("Control Source", color=C_MUTED)
                                 dpg.add_text("-", tag="sa_cs")
-                                dpg.add_button(tag="sa_cs_fix", label="EXTERNAL_AD 로 바꾸기", show=False,
-                                               callback=self._fix_control_source)
                             with dpg.group(horizontal=True):
                                 dpg.add_text("송신", color=C_MUTED)
                                 add_switch("sa_sw_send", "주기", off_label="한 번", default=True,
@@ -299,33 +296,13 @@ class SendArea:
         if value is None:
             dpg.set_value("sa_cs", "알 수 없음 (Vehicle Info 를 받으면 표시)")
             dpg.configure_item("sa_cs", color=C_FAINT)
-            dpg.configure_item("sa_cs_fix", show=False)
             return
         name = CS_NAMES.get(value, str(value)) if isinstance(value, int) else str(value).replace(
             "VEHICLE_CONTROL_SOURCE_", "")
         ok = name == "EXTERNAL_AD"
-        dpg.set_value("sa_cs", f"{name} ✓" if ok else f"{name} · 보낸 명령이 반영되지 않습니다")
+        dpg.set_value("sa_cs", f"{name} ✓" if ok else
+                      f"{name} · 이 차량은 외부 명령을 받지 않습니다 (편집 모드에서 Control Source 변경)")
         dpg.configure_item("sa_cs", color=C_PASS if ok else C_WARN)
-        dpg.configure_item("sa_cs_fix", show=not ok)
-
-    def _fix_control_source(self) -> None:
-        if self.target is None or not self.target.entities:
-            return
-        entity = self.target.entities[0]
-
-        def work() -> None:
-            self._call("SetEntitySettings", entity_id=entity, vehicle_config={"control_source": CS_EXTERNAL})
-
-        def worker() -> None:
-            try:
-                work()
-            except Exception as exc:
-                reason = str(exc)
-                hint = " (시나리오를 정지하고 편집 모드에서 바꿀 수 있습니다)" if "WRONG_MODE" in reason else ""
-                ui_queue.post(lambda r=reason, h=hint: log_store.error("보내기", f"Control Source 변경 실패: {r}{h}"))
-                return
-            ui_queue.post(lambda: log_store.info("보내기", f"{entity} Control Source → EXTERNAL_AD"))
-        threading.Thread(target=worker, daemon=True).start()
 
     def _payload(self) -> bytes:
         with self._lock:
