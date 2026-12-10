@@ -293,7 +293,7 @@ class SimControlApp:
                 dpg.add_button(label="지우기", callback=self._clear_log)
             with dpg.table(tag="log_table", header_row=True, scrollY=True, row_background=True,
                            borders_innerH=False, policy=dpg.mvTable_SizingFixedFit, height=-1):
-                dpg.add_table_column(label="시각", width_fixed=True, init_width_or_weight=100)
+                dpg.add_table_column(label="시각", width_fixed=True, init_width_or_weight=140)
                 dpg.add_table_column(label="수준", width_fixed=True, init_width_or_weight=60)
                 dpg.add_table_column(label="출처", width_fixed=True, init_width_or_weight=110)
                 dpg.add_table_column(label="내용", width_stretch=True)

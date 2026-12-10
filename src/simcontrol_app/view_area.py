@@ -71,8 +71,13 @@ class Stream:
         return stream_kind(self.template)
 
     @property
+    def tmpl(self) -> str:
+        """Template file name; ListNetworks reports it without the .tmpl suffix."""
+        return self.template if self.template.endswith(".tmpl") else self.template + ".tmpl"
+
+    @property
     def supported(self) -> bool:
-        return self.template in CAMERA_TEMPLATES
+        return self.tmpl in CAMERA_TEMPLATES
 
 
 @dataclass
@@ -268,7 +273,7 @@ class ViewArea:
         self.views[slot] = view
         dpg.configure_item(view.tag("title"), label=f"{stream.name}")
         dpg.set_value(view.tag("rate"), "대기")
-        log_store.info("보기", f"{stream.name} 수신 시작 · UDP {stream.port} · {CAMERA_TEMPLATES[stream.template]}")
+        log_store.info("보기", f"{stream.name} 수신 시작 · UDP {stream.port} · {CAMERA_TEMPLATES[stream.tmpl]}")
         if self.selected is None:
             self.selected = slot
         if self.layout == "1":
@@ -279,10 +284,10 @@ class ViewArea:
 
     def _make_receiver(self, view: View) -> Any:
         st = view.stream
-        if st.template == TPL_RGB:
+        if st.tmpl == TPL_RGB:
             return CameraReceiver(ip="0.0.0.0", port=st.port, show=False,
                                   on_frame=lambda f, v=view: self._on_frame(v, f, ""))
-        if st.template == TPL_H264:
+        if st.tmpl == TPL_H264:
             return CameraH264Receiver(ip="0.0.0.0", port=st.port,
                                       on_frame=lambda f, info, v=view: self._on_frame(v, f, ""))
         return CameraSensorReceiver(ip="0.0.0.0", port=st.port, tmpl_path=resolve_template_path(TPL_RGB_BBOX),
@@ -435,7 +440,7 @@ class ViewArea:
         rate = f"{stats['rate']:.1f} Hz" if "rate" in stats else "-"
         age = stats.get("age", stats.get("stale"))
         cells = [
-            ("템플릿", CAMERA_TEMPLATES.get(st.template, st.template)), ("해상도", view.src_size),
+            ("템플릿", CAMERA_TEMPLATES.get(st.tmpl, st.template)), ("해상도", view.src_size),
             ("수신 주기", rate), ("목표 주기", target),
             ("포트", f"UDP {st.port}"), ("받은 프레임", f"{view.frames:,}"),
             ("마지막 수신", f"{age:.2f} s 전" if age is not None else "-"), ("비고", view.extra or "-"),
