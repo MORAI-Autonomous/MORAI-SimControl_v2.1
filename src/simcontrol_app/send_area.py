@@ -29,12 +29,10 @@ C_PASS = (52, 209, 127)
 C_WARN = (255, 191, 77)
 C_FAIL = (255, 97, 102)
 
-MODES = [("once", "한 번"), ("rate", "주기 송신"), ("keys", "키보드 운전")]
-MODE_HELP = {
-    "once": "현재 값을 한 번 보냅니다.",
-    "rate": "멈출 때까지 정한 주기로 계속 보냅니다. 값을 바꾸면 바로 반영됩니다.",
-    "keys": "[▶ 키보드 운전 시작] 을 누른 뒤 W 가속 · S 제동 · A/D 조향. 키를 떼면 0 으로 돌아갑니다. 이 창이 앞에 있을 때만 동작합니다.",
-}
+SEND_MODES = [("once", "한 번"), ("rate", "주기")]
+INPUT_MODES = [("slider", "슬라이더"), ("keys", "키보드")]
+CS_EXTERNAL = "VEHICLE_CONTROL_SOURCE_EXTERNAL_AD"
+CS_NAMES = {0: "UNSPECIFIED", 1: "NONE", 2: "INTERNAL_AI", 3: "MANUAL", 4: "EXTERNAL_AD"}
 DEFAULT_HZ = 50
 FEEDBACK_KEYS = ["throttle", "brake", "steer_angle", "local_velocity.x", "control_source"]
 
@@ -77,7 +75,8 @@ class SendArea:
         self.target: Optional[Target] = None
         self.parser: Optional[TemplateParser] = None
         self.values: Dict[str, Any] = {}
-        self.mode = "rate"
+        self.send_mode = "rate"
+        self.input_mode = "slider"
         self._lock = threading.Lock()
         self._sending = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -112,13 +111,23 @@ class SendArea:
                             dpg.add_text("받는 쪽을 고르세요", tag="sa_tgt_name", color=C_TEXT)
                             dpg.add_text("", tag="sa_tgt_addr", color=C_FAINT)
                         with dpg.group(horizontal=True):
-                            for key, label in MODES:
-                                dpg.add_button(tag=f"sa_mode_{key}", label=label,
-                                               callback=lambda s, a, u: self._set_mode(u), user_data=key)
-                            dpg.add_text("주기", color=C_MUTED)
+                            dpg.add_text("Control Source", color=C_MUTED)
+                            dpg.add_text("-", tag="sa_cs")
+                            dpg.add_button(tag="sa_cs_fix", label="EXTERNAL_AD 로 바꾸기", show=False,
+                                           callback=self._fix_control_source)
+                        with dpg.group(horizontal=True):
+                            dpg.add_text("송신", color=C_MUTED)
+                            for key, label in SEND_MODES:
+                                dpg.add_button(tag=f"sa_send_{key}", label=label, width=80,
+                                               callback=lambda s, a, u: self._set_send_mode(u), user_data=key)
                             dpg.add_input_int(tag="sa_hz", default_value=DEFAULT_HZ, width=150, min_value=1,
                                               max_value=100, min_clamped=True, max_clamped=True)
-                            dpg.add_text("Hz", color=C_MUTED)
+                            dpg.add_text("Hz", tag="sa_hz_unit", color=C_MUTED)
+                            dpg.add_spacer(width=24)
+                            dpg.add_text("입력", color=C_MUTED)
+                            for key, label in INPUT_MODES:
+                                dpg.add_button(tag=f"sa_input_{key}", label=label, width=100,
+                                               callback=lambda s, a, u: self._set_input_mode(u), user_data=key)
                         dpg.add_text("", tag="sa_mode_help", color=C_FAINT, wrap=700)
                         dpg.add_group(tag="sa_fields")
                         with dpg.group(horizontal=True):
@@ -140,7 +149,7 @@ class SendArea:
                                     dpg.add_text(key, color=C_MUTED)
                                     dpg.add_text("-", tag=f"sa_fb_sent_{key}")
                                     dpg.add_text("-", tag=f"sa_fb_val_{key}")
-        self._set_mode("rate")
+        self._set_send_mode("rate")
 
     def set_size(self, width: int, height: int) -> None:
         dpg.configure_item("sa_left", height=height - 50)
@@ -245,16 +254,76 @@ class SendArea:
 
     # ---- sending ------------------------------------------------------------
 
-    def _set_mode(self, mode: str) -> None:
+    def _set_send_mode(self, mode: str) -> None:
         self.stop_sending()
-        self.mode = mode
-        for key, _ in MODES:
-            dpg.bind_item_theme(f"sa_mode_{key}", "th_selected" if key == mode else 0)
-        dpg.set_value("sa_mode_help", MODE_HELP[mode])
+        self.send_mode = mode
+        if mode == "once":
+            self.input_mode = "slider"  # keyboard driving needs a stream that returns to 0 on release
+        self._refresh_modes()
+
+    def _set_input_mode(self, mode: str) -> None:
+        if mode == "keys" and self.send_mode == "once":
+            self.send_mode = "rate"
+        self.stop_sending()
+        self.input_mode = mode
+        self._refresh_modes()
+
+    def _refresh_modes(self) -> None:
+        for key, _ in SEND_MODES:
+            dpg.bind_item_theme(f"sa_send_{key}", "th_selected" if key == self.send_mode else 0)
+        for key, _ in INPUT_MODES:
+            dpg.bind_item_theme(f"sa_input_{key}", "th_selected" if key == self.input_mode else 0)
+        rate = self.send_mode == "rate"
+        dpg.configure_item("sa_hz", show=rate)
+        dpg.configure_item("sa_hz_unit", show=rate)
+        if not rate:
+            help_text = "현재 값을 한 번 보냅니다."
+        elif self.input_mode == "keys":
+            help_text = ("[▶ 키보드 운전 시작] 을 누른 뒤 W 가속 · S 제동 · A/D 조향. 키를 떼면 0 으로 돌아갑니다. "
+                         "이 창이 앞에 있을 때만 동작합니다.")
+        else:
+            help_text = "멈출 때까지 정한 주기로 계속 보냅니다. 슬라이더를 움직이면 바로 반영됩니다."
+        dpg.set_value("sa_mode_help", help_text)
         dpg.configure_item("sa_btn_send", label=self._start_label())
 
     def _start_label(self) -> str:
-        return {"once": "보내기", "keys": "▶ 키보드 운전 시작"}.get(self.mode, "▶ 시작")
+        if self.send_mode == "once":
+            return "보내기"
+        return "▶ 키보드 운전 시작" if self.input_mode == "keys" else "▶ 시작"
+
+    # ---- control source -----------------------------------------------------
+
+    def _show_control_source(self, value: Any) -> None:
+        if value is None:
+            dpg.set_value("sa_cs", "알 수 없음 (Vehicle Info 를 받으면 표시)")
+            dpg.configure_item("sa_cs", color=C_FAINT)
+            dpg.configure_item("sa_cs_fix", show=False)
+            return
+        name = CS_NAMES.get(value, str(value)) if isinstance(value, int) else str(value).replace(
+            "VEHICLE_CONTROL_SOURCE_", "")
+        ok = name == "EXTERNAL_AD"
+        dpg.set_value("sa_cs", f"{name} ✓" if ok else f"{name} · 보낸 명령이 반영되지 않습니다")
+        dpg.configure_item("sa_cs", color=C_PASS if ok else C_WARN)
+        dpg.configure_item("sa_cs_fix", show=not ok)
+
+    def _fix_control_source(self) -> None:
+        if self.target is None or not self.target.entities:
+            return
+        entity = self.target.entities[0]
+
+        def work() -> None:
+            self._call("SetEntitySettings", entity_id=entity, vehicle_config={"control_source": CS_EXTERNAL})
+
+        def worker() -> None:
+            try:
+                work()
+            except Exception as exc:
+                reason = str(exc)
+                hint = " (시나리오를 정지하고 편집 모드에서 바꿀 수 있습니다)" if "WRONG_MODE" in reason else ""
+                ui_queue.post(lambda r=reason, h=hint: log_store.error("보내기", f"Control Source 변경 실패: {r}{h}"))
+                return
+            ui_queue.post(lambda: log_store.info("보내기", f"{entity} Control Source → EXTERNAL_AD"))
+        threading.Thread(target=worker, daemon=True).start()
 
     def _payload(self) -> bytes:
         with self._lock:
@@ -269,7 +338,7 @@ class SendArea:
         if self.target is None or self.parser is None or self.parser.fields_segment is None:
             log_store.warn("보내기", "받는 쪽을 먼저 고르세요")
             return
-        if self.mode == "once":
+        if self.send_mode == "once":
             try:
                 self._send_once()
                 log_store.info("보내기", f"{self.target.name} 한 번 보냄 · {self._summary()}")
@@ -286,7 +355,8 @@ class SendArea:
         self.sent = 0
         self._sending.set()
         dpg.configure_item("sa_btn_send", label="■ 멈추기")
-        log_store.info("보내기", f"{self.target.name} {hz} Hz 송신 시작 ({dict(MODES)[self.mode]})")
+        source = "키보드" if self.input_mode == "keys" else "슬라이더"
+        log_store.info("보내기", f"{self.target.name} {hz} Hz 송신 시작 ({source})")
 
         def loop() -> None:
             period = 1.0 / hz
@@ -373,7 +443,7 @@ class SendArea:
         self._fb_message = None
 
     def tick(self, area_shown: bool) -> None:
-        if self.mode == "keys" and self._sending.is_set():
+        if self.input_mode == "keys" and self._sending.is_set():
             self._apply_keys()
         now = time.monotonic()
         if not area_shown or now - self._last_ui < 0.1:
@@ -381,7 +451,7 @@ class SendArea:
         self._last_ui = now
         if self._sending.is_set():
             text = f"보낸 메시지 {self.sent:,} · {int(dpg.get_value('sa_hz'))} Hz"
-            if self.mode == "keys":
+            if self.input_mode == "keys":
                 pressed = [k for k, code in (("W", dpg.mvKey_W), ("A", dpg.mvKey_A), ("S", dpg.mvKey_S),
                                              ("D", dpg.mvKey_D)) if dpg.is_key_down(code)]
                 text += " · 누른 키 " + ("".join(pressed) or "없음")
@@ -393,6 +463,8 @@ class SendArea:
         msg = self._view_message(self._fb_port) if self._fb_port else None
         msg = msg or self._fb_message
         fields = (msg or {}).get("fields", {})
+        if self.target is not None:
+            self._show_control_source(next((v for k, v in fields.items() if k.endswith("control_source")), None))
         with self._lock:
             sent = dict(self.values)
         for key in FEEDBACK_KEYS:
