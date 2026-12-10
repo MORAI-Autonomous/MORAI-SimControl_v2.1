@@ -57,7 +57,8 @@ C_ACCENT_TEXT = (168, 197, 255)
 def short_field_names(names: List[str]) -> List[str]:
     """Shortest unique tail of each dotted name: throttle, control_model, but location.x / rotation.x."""
     parts = [n.split(".") for n in names]
-    depth = [1] * len(names)
+    # Axis-like leaves (x, y, z, w) always keep their parent: a bare "y" says nothing.
+    depth = [2 if len(p) > 1 and len(p[-1]) == 1 else 1 for p in parts]
     while True:
         tails = [".".join(p[-d:]) for p, d in zip(parts, depth)]
         dup = {t for t in tails if tails.count(t) > 1}
