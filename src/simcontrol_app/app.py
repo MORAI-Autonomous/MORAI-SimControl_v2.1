@@ -141,11 +141,11 @@ class SimControlApp:
         dpg.set_primary_window("start_win", True)
 
     def _load_font(self) -> None:
-        # Bundled Nanum Gothic first so the app looks the same on every PC; system fonts as fallback.
+        # Bundled Pretendard (mono: Nanum Gothic Coding) first so the app looks the same on every PC; system fonts as fallback.
         fonts_dir = Path(__file__).resolve().parents[2] / "assets" / "fonts"
-        regular = _first_existing([fonts_dir / "NanumGothic-Regular.ttf", "C:/Windows/Fonts/malgun.ttf",
+        regular = _first_existing([fonts_dir / "Pretendard-Regular.ttf", "C:/Windows/Fonts/malgun.ttf",
                                    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf"])
-        bold = _first_existing([fonts_dir / "NanumGothic-Bold.ttf", "C:/Windows/Fonts/malgunbd.ttf"]) or regular
+        bold = _first_existing([fonts_dir / "Pretendard-SemiBold.ttf", "C:/Windows/Fonts/malgunbd.ttf"]) or regular
         mono = _first_existing([fonts_dir / "NanumGothicCoding-Regular.ttf", "C:/Windows/Fonts/consola.ttf"])
         if not regular:
             return
