@@ -1,0 +1,477 @@
+from __future__ import annotations
+
+"""MORAI SimControl app shell.
+
+Start screen: simulator status, connect, open scenario.
+Workspace: status / playback bar, work areas (view, send, replay, examples; empty for now), log drawer.
+All simulator calls run on worker threads; results come back through utils.ui_queue.
+"""
+
+import os
+import threading
+import time
+from typing import Any, Callable, Dict, Optional
+
+import dearpygui.dearpygui as dpg
+
+from transport import proto_client
+from utils import ui_queue
+from simcontrol_app import log_store
+
+TITLE = "MORAI SimControl"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 20000
+POLL_SEC = 1.0
+LOG_ROWS_MAX = 500
+
+# MORAI dark palette.
+C_BG = (23, 22, 27)
+C_SURFACE = (40, 39, 47)
+C_WELL = (29, 28, 33)
+C_BORDER = (52, 51, 60)
+C_ACCENT = (52, 123, 255)
+C_TEXT = (231, 232, 238)
+C_MUTED = (154, 155, 166)
+C_FAINT = (107, 108, 120)
+C_PASS = (52, 209, 127)
+C_WARN = (255, 191, 77)
+C_FAIL = (255, 97, 102)
+LEVEL_COLORS = {"INFO": C_MUTED, "WARN": C_WARN, "ERROR": C_FAIL}
+
+AREAS = [
+    ("view", "보기", "센서·메시지 데이터를 받아 확인"),
+    ("send", "보내기", "차량 제어·객체 배치"),
+    ("replay", "재현", "파일·궤적 재생"),
+    ("examples", "예제", "경로 추종 등 예제 실행"),
+]
+
+STATE_LABELS = {
+    "SCENARIO_STATE_PLAYING": ("재생 중", C_PASS),
+    "SCENARIO_STATE_PAUSED": ("일시 정지", C_WARN),
+    "SCENARIO_STATE_STOPPED": ("정지", C_MUTED),
+    "SCENARIO_STATE_COMPLETED": ("완료", C_MUTED),
+}
+
+
+class SimLink:
+    """One TCP connection to the simulator; every call is serialized by a lock."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.client: Optional[proto_client.ProtoClient] = None
+
+    @property
+    def connected(self) -> bool:
+        return self.client is not None
+
+    def connect(self, host: str, port: int) -> str:
+        client = proto_client.ProtoClient(host, port)
+        client.connect()
+        try:
+            client.load_schema()
+        except Exception:
+            client.close()
+            raise
+        with self._lock:
+            self.client = client
+        return client.simulator_version
+
+    def close(self) -> None:
+        with self._lock:
+            if self.client is not None:
+                self.client.close()
+            self.client = None
+
+    def call(self, op: str, **fields: Any) -> Dict[str, Any]:
+        with self._lock:
+            if self.client is None:
+                raise RuntimeError("not connected")
+            return self.client.call(op, **fields)
+
+
+def _run_async(fn: Callable[[], Any], on_done: Callable[[Any], None],
+               on_error: Callable[[Exception], None]) -> None:
+    def worker() -> None:
+        try:
+            result = fn()
+        except Exception as exc:  # reported on the UI thread
+            ui_queue.post(lambda: on_error(exc))
+            return
+        ui_queue.post(lambda: on_done(result))
+    threading.Thread(target=worker, daemon=True).start()
+
+
+class SimControlApp:
+    def __init__(self) -> None:
+        self.link = SimLink()
+        self.summary: Dict[str, Any] = {}
+        self.status: Dict[str, Any] = {}
+        self.area = "view"
+        self.log_seq = 0
+        self.log_filter_level = "ALL"
+        self.log_filter_text = ""
+        self.log_follow = True
+        self.drawer_open = True
+        self._poll_stop = threading.Event()
+
+    # ---- build --------------------------------------------------------------
+
+    def build(self) -> None:
+        self._load_font()
+        self._build_theme()
+        with dpg.window(tag="start_win", no_title_bar=True, no_move=True, no_resize=True):
+            self._build_start()
+        with dpg.window(tag="work_win", no_title_bar=True, no_move=True, no_resize=True, show=False):
+            self._build_workspace()
+        dpg.set_primary_window("start_win", True)
+
+    def _load_font(self) -> None:
+        for path in ("C:/Windows/Fonts/malgun.ttf", "/mnt/c/Windows/Fonts/malgun.ttf",
+                     "/usr/share/fonts/truetype/nanum/NanumGothic.ttf"):
+            if os.path.exists(path):
+                with dpg.font_registry():
+                    with dpg.font(path, 17) as font:
+                        dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
+                        dpg.add_font_range_hint(dpg.mvFontRangeHint_Korean)
+                        dpg.add_font_range(0x2000, 0x27FF)
+                dpg.bind_font(font)
+                return
+
+    def _build_theme(self) -> None:
+        with dpg.theme() as theme:
+            with dpg.theme_component(dpg.mvAll):
+                dpg.add_theme_color(dpg.mvThemeCol_WindowBg, C_BG)
+                dpg.add_theme_color(dpg.mvThemeCol_ChildBg, C_SURFACE)
+                dpg.add_theme_color(dpg.mvThemeCol_FrameBg, C_WELL)
+                dpg.add_theme_color(dpg.mvThemeCol_Border, C_BORDER)
+                dpg.add_theme_color(dpg.mvThemeCol_Text, C_TEXT)
+                dpg.add_theme_color(dpg.mvThemeCol_TextDisabled, C_FAINT)
+                dpg.add_theme_color(dpg.mvThemeCol_Button, C_SURFACE)
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (58, 57, 68))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, C_ACCENT)
+                dpg.add_theme_color(dpg.mvThemeCol_Header, (38, 56, 92))
+                dpg.add_theme_color(dpg.mvThemeCol_HeaderHovered, (48, 70, 115))
+                dpg.add_theme_color(dpg.mvThemeCol_TableHeaderBg, C_WELL)
+                dpg.add_theme_color(dpg.mvThemeCol_TableRowBgAlt, (34, 33, 40))
+                dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 4)
+                dpg.add_theme_style(dpg.mvStyleVar_ChildRounding, 5)
+                dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 10, 6)
+                dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 8, 8)
+        dpg.bind_theme(theme)
+        with dpg.theme(tag="th_primary"):
+            with dpg.theme_component(dpg.mvButton):
+                dpg.add_theme_color(dpg.mvThemeCol_Button, C_ACCENT)
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (80, 145, 255))
+        with dpg.theme(tag="th_selected"):
+            with dpg.theme_component(dpg.mvButton):
+                dpg.add_theme_color(dpg.mvThemeCol_Button, (38, 56, 92))
+                dpg.add_theme_color(dpg.mvThemeCol_Text, (168, 197, 255))
+
+    def _build_start(self) -> None:
+        dpg.add_spacer(height=24)
+        with dpg.group(horizontal=True):
+            dpg.add_spacer(width=40)
+            with dpg.group(width=620):
+                dpg.add_text("MORAI SIMCONTROL", color=C_FAINT)
+                dpg.add_text("시뮬레이터 연결 준비")
+                dpg.add_spacer(height=8)
+                with dpg.child_window(height=90, border=True):
+                    dpg.add_text("STEP 01  시뮬레이터 상태", color=C_FAINT)
+                    dpg.add_text("○ 확인 전 · 연결하면 상태를 표시합니다", tag="st_sim", color=C_MUTED)
+                with dpg.child_window(height=130, border=True):
+                    dpg.add_text("STEP 02  연결", color=C_FAINT)
+                    with dpg.group(horizontal=True):
+                        dpg.add_input_text(tag="in_host", default_value=DEFAULT_HOST, width=200)
+                        dpg.add_input_int(tag="in_port", default_value=DEFAULT_PORT, width=120, step=0)
+                        dpg.add_button(tag="btn_connect", label="연결", width=120, callback=self._on_connect)
+                        dpg.bind_item_theme("btn_connect", "th_primary")
+                    dpg.add_text("", tag="st_connect", color=C_MUTED)
+                with dpg.child_window(height=190, border=True):
+                    dpg.add_text("STEP 03  시나리오 선택", color=C_FAINT)
+                    with dpg.group(tag="grp_not_connected"):
+                        dpg.add_text("연결하면 지금 열린 시나리오가 보입니다.", color=C_MUTED)
+                    with dpg.group(tag="grp_connected", show=False):
+                        dpg.add_text("", tag="st_current")
+                        dpg.add_button(tag="btn_enter", label="그대로 시작", width=160, callback=self._enter_workspace)
+                        dpg.bind_item_theme("btn_enter", "th_primary")
+                        with dpg.collapsing_header(label="다른 Suite 열기", default_open=False):
+                            with dpg.group(horizontal=True):
+                                dpg.add_input_text(tag="in_suite", hint="Suite 경로", width=420)
+                                dpg.add_button(label="열고 시작", callback=self._on_open_suite)
+
+    def _build_workspace(self) -> None:
+        with dpg.child_window(tag="topbar", height=52, border=False):
+            with dpg.group(horizontal=True):
+                dpg.add_text("●", tag="tb_dot", color=C_PASS)
+                dpg.add_text("", tag="tb_conn")
+                dpg.add_text("|", color=C_FAINT)
+                dpg.add_text("", tag="tb_scenario")
+                dpg.add_text("", tag="tb_state")
+                dpg.add_text("", tag="tb_time", color=C_MUTED)
+                dpg.add_spacer(width=20)
+                dpg.add_button(label="▶", width=36, callback=lambda: self._control("SCENARIO_ACTION_START"))
+                dpg.add_button(label="❚❚", width=36, callback=self._pause_resume)
+                dpg.add_button(label="■", width=36, callback=lambda: self._control("SCENARIO_ACTION_STOP"))
+                dpg.add_spacer(width=20)
+                dpg.add_button(label="연결 화면", callback=self._to_start)
+        with dpg.group(horizontal=True, tag="work_body"):
+            with dpg.child_window(tag="nav", width=200, border=False):
+                dpg.add_text("작업 영역", color=C_FAINT)
+                for key, label, _desc in AREAS:
+                    dpg.add_button(tag=f"nav_{key}", label=label, width=-1, height=40,
+                                   callback=lambda s, a, u: self._select_area(u), user_data=key)
+            with dpg.child_window(tag="area_host", border=False):
+                for key, label, desc in AREAS:
+                    with dpg.group(tag=f"area_{key}", show=False):
+                        dpg.add_text(label)
+                        dpg.add_text(desc, color=C_MUTED)
+                        dpg.add_text("(기존 기능을 이 영역으로 옮길 예정)", color=C_FAINT)
+        with dpg.child_window(tag="drawer", border=False):
+            with dpg.group(horizontal=True):
+                dpg.add_button(tag="btn_drawer", label="▾ 로그", callback=self._toggle_drawer)
+                dpg.add_combo(("ALL", "INFO", "WARN", "ERROR"), default_value="ALL", width=90,
+                              callback=lambda s, a: self._set_log_filter(level=a))
+                dpg.add_input_text(hint="검색", width=220, callback=lambda s, a: self._set_log_filter(text=a))
+                dpg.add_checkbox(label="자동 스크롤", default_value=True,
+                                 callback=lambda s, a: setattr(self, "log_follow", a))
+                dpg.add_button(label="지우기", callback=self._clear_log)
+            with dpg.table(tag="log_table", header_row=True, scrollY=True, row_background=True,
+                           borders_innerH=False, policy=dpg.mvTable_SizingFixedFit, height=-1):
+                dpg.add_table_column(label="시각", width_fixed=True, init_width_or_weight=100)
+                dpg.add_table_column(label="수준", width_fixed=True, init_width_or_weight=60)
+                dpg.add_table_column(label="출처", width_fixed=True, init_width_or_weight=110)
+                dpg.add_table_column(label="내용", width_stretch=True)
+        self._select_area("view")
+
+    # ---- layout -------------------------------------------------------------
+
+    def _apply_layout(self) -> None:
+        if not dpg.is_item_shown("work_win"):
+            return
+        h = dpg.get_viewport_client_height()
+        drawer_h = 260 if self.drawer_open else 44
+        body_h = max(120, h - 52 - drawer_h - 32)
+        dpg.configure_item("nav", height=body_h)
+        dpg.configure_item("area_host", height=body_h)
+        dpg.configure_item("drawer", height=drawer_h - 8)
+        dpg.configure_item("log_table", show=self.drawer_open)
+
+    def _toggle_drawer(self) -> None:
+        self.drawer_open = not self.drawer_open
+        dpg.configure_item("btn_drawer", label="▾ 로그" if self.drawer_open else "▸ 로그")
+        self._apply_layout()
+
+    # ---- start screen -------------------------------------------------------
+
+    def _on_connect(self) -> None:
+        if self.link.connected:
+            self._disconnect()
+            return
+        host = dpg.get_value("in_host").strip()
+        port = int(dpg.get_value("in_port"))
+        dpg.set_value("st_connect", f"{host}:{port} 연결 중…")
+        dpg.configure_item("btn_connect", enabled=False)
+
+        def done(version: str) -> None:
+            dpg.configure_item("btn_connect", enabled=True, label="연결 끊기")
+            dpg.set_value("st_connect", f"연결됨 · {host}:{port}")
+            log_store.info("연결", f"{host}:{port} 연결 · 시뮬레이터 {version}")
+            self._start_polling()
+
+        def failed(exc: Exception) -> None:
+            dpg.configure_item("btn_connect", enabled=True)
+            dpg.set_value("st_connect", f"연결 실패: {exc}")
+            dpg.set_value("st_sim", "○ 응답 없음 · 시뮬레이터가 실행 중인지 확인하세요")
+            dpg.configure_item("st_sim", color=C_WARN)
+            log_store.error("연결", f"{host}:{port} 연결 실패: {exc}")
+
+        _run_async(lambda: self.link.connect(host, port), done, failed)
+
+    def _disconnect(self) -> None:
+        self._poll_stop.set()
+        self.link.close()
+        self.summary, self.status = {}, {}
+        dpg.configure_item("btn_connect", label="연결")
+        dpg.set_value("st_connect", "연결 끊김")
+        dpg.set_value("st_sim", "○ 확인 전 · 연결하면 상태를 표시합니다")
+        dpg.configure_item("st_sim", color=C_MUTED)
+        dpg.configure_item("grp_connected", show=False)
+        dpg.configure_item("grp_not_connected", show=True)
+        log_store.info("연결", "연결을 끊었습니다")
+        self._to_start()
+
+    def _on_open_suite(self) -> None:
+        path = dpg.get_value("in_suite").strip().replace("\\", "/")
+        if not path:
+            return
+        log_store.info("시나리오", f"Suite 여는 중: {path}")
+        _run_async(lambda: self.link.call("OpenSuite", path=path),
+                   lambda _r: self._enter_workspace(),
+                   lambda e: log_store.error("시나리오", f"OpenSuite 실패: {e}"))
+
+    def _enter_workspace(self) -> None:
+        dpg.configure_item("start_win", show=False)
+        dpg.configure_item("work_win", show=True)
+        dpg.set_primary_window("work_win", True)
+        self._apply_layout()
+
+    def _to_start(self) -> None:
+        dpg.configure_item("work_win", show=False)
+        dpg.configure_item("start_win", show=True)
+        dpg.set_primary_window("start_win", True)
+
+    # ---- status polling -----------------------------------------------------
+
+    def _start_polling(self) -> None:
+        self._poll_stop = threading.Event()
+        stop = self._poll_stop
+
+        def loop() -> None:
+            while not stop.is_set():
+                try:
+                    summary = self.link.call("GetSimulatorSummary")
+                    status = self.link.call("GetScenarioStatus")
+                    try:
+                        tm = self.link.call("GetTimeMode")
+                    except Exception:
+                        tm = {}
+                    ui_queue.post(lambda: self._on_status(summary, status, tm))
+                except Exception as exc:
+                    if not stop.is_set():
+                        ui_queue.post(lambda: self._on_lost(exc))
+                    return
+                stop.wait(POLL_SEC)
+
+        threading.Thread(target=loop, daemon=True).start()
+
+    def _on_status(self, summary: Dict[str, Any], status: Dict[str, Any], tm: Dict[str, Any]) -> None:
+        self.summary, self.status = summary, status
+        version = summary.get("simulator_version", "?")
+        dpg.set_value("st_sim", f"● 실행 중 · {version} · 맵 {summary.get('map_name') or '-'}")
+        dpg.configure_item("st_sim", color=C_PASS)
+        suite = (status.get("suite") or {}).get("name") or summary.get("suite_name") or ""
+        scenario = status.get("scenario_name") or summary.get("scenario_name") or ""
+        state = status.get("state", "")
+        label, color = STATE_LABELS.get(state, (state.replace("SCENARIO_STATE_", "") or "-", C_MUTED))
+        if suite:
+            dpg.set_value("st_current", f"지금 열린 시나리오: {suite} / {scenario or '-'} · {label}")
+        else:
+            dpg.set_value("st_current", "열린 Suite 가 없습니다. 아래에서 Suite 를 여세요.")
+        dpg.configure_item("btn_enter", enabled=bool(suite))
+        dpg.configure_item("grp_not_connected", show=False)
+        dpg.configure_item("grp_connected", show=True)
+        dpg.set_value("tb_conn", f"{dpg.get_value('in_host')}:{dpg.get_value('in_port')}")
+        dpg.set_value("tb_scenario", f"{suite or '-'} / {scenario or '-'}")
+        dpg.set_value("tb_state", label)
+        dpg.configure_item("tb_state", color=color)
+        dpg.set_value("tb_time", self._time_text(tm))
+
+    @staticmethod
+    def _time_text(tm: Dict[str, Any]) -> str:
+        config, st = tm.get("config") or {}, tm.get("state") or {}
+        mode = config.get("mode", "")
+        if mode == "TIME_MODE_FIXED":
+            text = f"Fixed {config.get('target_fps', '?')} Hz"
+        elif mode == "TIME_MODE_VARIABLE":
+            text = "Variable"
+        else:
+            return ""
+        rtf = st.get("measured_rtf")
+        return text + (f" · RTF {float(rtf):.2f}" if rtf is not None else "")
+
+    def _on_lost(self, exc: Exception) -> None:
+        log_store.error("연결", f"시뮬레이터 응답 없음: {exc}")
+        dpg.configure_item("tb_dot", color=C_FAIL)
+        self._disconnect()
+
+    # ---- playback -----------------------------------------------------------
+
+    def _control(self, action: str) -> None:
+        def run() -> None:
+            if action == "SCENARIO_ACTION_START":
+                if self.status.get("state") == "SCENARIO_STATE_PAUSED":
+                    self.link.call("ControlScenario", action="SCENARIO_ACTION_RESUME")
+                    return
+                if self.status.get("mode") != "SCENARIO_MODE_PLAY":
+                    self.link.call("SetScenarioMode", mode="SCENARIO_MODE_PLAY")
+            self.link.call("ControlScenario", action=action)
+        _run_async(run, lambda _r: log_store.info("재생", action.replace("SCENARIO_ACTION_", "")),
+                   lambda e: log_store.error("재생", f"{action} 실패: {e}"))
+
+    def _pause_resume(self) -> None:
+        paused = self.status.get("state") == "SCENARIO_STATE_PAUSED"
+        self._control("SCENARIO_ACTION_RESUME" if paused else "SCENARIO_ACTION_PAUSE")
+
+    # ---- areas --------------------------------------------------------------
+
+    def _select_area(self, key: str) -> None:
+        self.area = key
+        for k, _l, _d in AREAS:
+            dpg.configure_item(f"area_{k}", show=(k == key))
+            dpg.bind_item_theme(f"nav_{k}", "th_selected" if k == key else 0)
+
+    # ---- log drawer ---------------------------------------------------------
+
+    def _matches(self, e: log_store.LogEntry) -> bool:
+        if self.log_filter_level != "ALL" and e.level != self.log_filter_level:
+            return False
+        needle = self.log_filter_text.lower()
+        return not needle or needle in e.text.lower() or needle in e.source.lower()
+
+    def _add_log_row(self, e: log_store.LogEntry) -> None:
+        color = LEVEL_COLORS.get(e.level, C_MUTED)
+        with dpg.table_row(parent="log_table"):
+            dpg.add_text(e.stamp, color=C_FAINT)
+            dpg.add_text(e.level, color=color)
+            dpg.add_text(e.source, color=C_MUTED)
+            dpg.add_text(e.text, color=C_TEXT if e.level == "INFO" else color)
+        rows = dpg.get_item_children("log_table", 1) or []
+        for row in rows[:max(0, len(rows) - LOG_ROWS_MAX)]:
+            dpg.delete_item(row)
+
+    def _pump_log(self) -> None:
+        new = log_store.since(self.log_seq)
+        if not new:
+            return
+        self.log_seq = new[-1].seq
+        for e in new:
+            if self._matches(e):
+                self._add_log_row(e)
+        if self.log_follow:
+            dpg.set_y_scroll("log_table", -1.0)
+
+    def _set_log_filter(self, level: Optional[str] = None, text: Optional[str] = None) -> None:
+        if level is not None:
+            self.log_filter_level = level
+        if text is not None:
+            self.log_filter_text = text
+        dpg.delete_item("log_table", children_only=True, slot=1)
+        entries, _ = log_store.snapshot()
+        for e in [x for x in entries if self._matches(x)][-LOG_ROWS_MAX:]:
+            self._add_log_row(e)
+
+    def _clear_log(self) -> None:
+        log_store.clear()
+        dpg.delete_item("log_table", children_only=True, slot=1)
+
+    # ---- run ----------------------------------------------------------------
+
+    def run(self) -> None:
+        dpg.create_context()
+        self.build()
+        dpg.create_viewport(title=TITLE, width=1440, height=900, min_width=960, min_height=640)
+        dpg.set_viewport_resize_callback(lambda: self._apply_layout())
+        dpg.setup_dearpygui()
+        dpg.show_viewport()
+        log_store.info("앱", "SimControl 시작")
+        while dpg.is_dearpygui_running():
+            ui_queue.drain()
+            self._pump_log()
+            dpg.render_dearpygui_frame()
+        self._poll_stop.set()
+        self.link.close()
+        dpg.destroy_context()
+
+
+def main() -> None:
+    SimControlApp().run()
