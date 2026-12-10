@@ -202,6 +202,8 @@ class SendArea:
         dpg.set_value("sa_targets_note", note)
 
     def select(self, index: int) -> None:
+        if self.target is self.targets[index]:
+            return  # already chosen; re-selecting would only restart the feedback receiver
         self.stop_sending()
         self.target = self.targets[index]
         dpg.configure_item("sa_form_body", show=True)

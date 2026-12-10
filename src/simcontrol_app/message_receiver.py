@@ -24,7 +24,12 @@ class MessageReceiver(threading.Thread):
         self.sock.settimeout(0.5)
 
     def stop(self) -> None:
+        # Close now so the port can be bound again right away (recvfrom then raises and the loop ends).
         self._stop.set()
+        try:
+            self.sock.close()
+        except OSError:
+            pass
 
     def run(self) -> None:
         try:
