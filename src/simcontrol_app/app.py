@@ -18,6 +18,7 @@ import dearpygui.dearpygui as dpg
 from transport import proto_client
 from utils import ui_queue
 from simcontrol_app import log_store
+from simcontrol_app.view_area import ViewArea
 
 TITLE = "MORAI SimControl"
 DEFAULT_HOST = "127.0.0.1"
@@ -116,6 +117,7 @@ def _run_async(fn: Callable[[], Any], on_done: Callable[[Any], None],
 class SimControlApp:
     def __init__(self) -> None:
         self.link = SimLink()
+        self.view_area = ViewArea(self.link.call, lambda: self.link.connected)
         self.summary: Dict[str, Any] = {}
         self.status: Dict[str, Any] = {}
         self.area = "view"
@@ -274,6 +276,9 @@ class SimControlApp:
             with dpg.child_window(tag="area_host", border=False):
                 for key, label, desc in AREAS:
                     with dpg.group(tag=f"area_{key}", show=False):
+                        if key == "view":
+                            self.view_area.build(f"area_{key}")
+                            continue
                         dpg.add_text(label)
                         dpg.add_text(desc, color=C_MUTED)
                         dpg.add_text("(기존 기능을 이 영역으로 옮길 예정)", color=C_FAINT)
@@ -319,6 +324,7 @@ class SimControlApp:
         body_h = max(120, h - 52 - drawer_h - 32)
         dpg.configure_item("nav", height=body_h)
         dpg.configure_item("area_host", height=body_h)
+        self.view_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         dpg.configure_item("drawer", height=drawer_h - 8)
         dpg.configure_item("log_table", show=self.drawer_open)
 
@@ -355,6 +361,7 @@ class SimControlApp:
 
     def _disconnect(self) -> None:
         self._poll_stop.set()
+        self.view_area.stop_all()
         self.link.close()
         self.summary, self.status = {}, {}
         dpg.configure_item("btn_connect", label="연결")
@@ -549,8 +556,10 @@ class SimControlApp:
         while dpg.is_dearpygui_running():
             ui_queue.drain()
             self._pump_log()
+            self.view_area.tick()
             dpg.render_dearpygui_frame()
         self._poll_stop.set()
+        self.view_area.stop_all()
         self.link.close()
         dpg.destroy_context()
 

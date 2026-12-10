@@ -1,0 +1,485 @@
+from __future__ import annotations
+
+"""View area: pick streams the simulator sends, show them in up to four views, inspect one.
+
+Camera streams (RGB, H.264, RGB + bounding boxes) are shown in this step; other stream kinds are
+listed but cannot be added yet.
+"""
+
+import os
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, Callable, Deque, Dict, List, Optional
+
+import cv2
+import dearpygui.dearpygui as dpg
+import numpy as np
+
+from receivers.camera_h264_receiver import CameraH264Receiver
+from receivers.camera_receiver import CameraReceiver
+from receivers.camera_sensor_receiver import CameraSensorReceiver, draw_bbox_overlays
+from simcontrol_app import log_store
+from utils import ui_queue
+from utils.project_paths import ROOT_DIR
+from utils.template_paths import resolve_template_path
+
+MAX_VIEWS = 4
+TEX_W, TEX_H = 960, 540
+DRAW_INTERVAL = 1.0 / 30.0
+WINDOW_SEC = 10.0
+CAPTURE_DIR = os.path.join(str(ROOT_DIR), "captures")
+
+TPL_RGB = "Camera RGB.tmpl"
+TPL_H264 = "Camera H264.tmpl"
+TPL_RGB_BBOX = "Camera With 2D_3D Bounding Box.tmpl"
+CAMERA_TEMPLATES = {TPL_RGB: "RGB", TPL_H264: "H.264", TPL_RGB_BBOX: "RGB+BBox"}
+
+C_TEXT = (231, 232, 238)
+C_MUTED = (178, 179, 190)
+C_FAINT = (140, 141, 152)
+C_PASS = (52, 209, 127)
+C_WARN = (255, 191, 77)
+C_FAIL = (255, 97, 102)
+C_ACCENT = (52, 123, 255)
+
+
+def stream_kind(template: str) -> str:
+    low = template.lower()
+    if "camera" in low:
+        return "카메라"
+    if "lidar" in low:
+        return "LiDAR"
+    if "radar" in low:
+        return "레이더"
+    return "메시지"
+
+
+@dataclass
+class Stream:
+    name: str
+    template: str
+    port: int
+    ip: str
+    hz: int
+    active: bool
+    entities: List[str]
+
+    @property
+    def kind(self) -> str:
+        return stream_kind(self.template)
+
+    @property
+    def supported(self) -> bool:
+        return self.template in CAMERA_TEMPLATES
+
+
+@dataclass
+class View:
+    index: int
+    stream: Stream
+    receiver: Any = None
+    arrivals: Deque[float] = field(default_factory=lambda: deque(maxlen=4000))
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    last_draw: float = 0.0
+    last_frame: Optional[np.ndarray] = None
+    src_size: str = "-"
+    extra: str = ""
+    frozen: bool = False
+    frames: int = 0
+
+    def tag(self, suffix: str) -> str:
+        return f"view{self.index}_{suffix}"
+
+
+def interval_stats(arrivals: List[float], target_hz: int) -> Dict[str, Any]:
+    """Receive-interval summary over the last WINDOW_SEC seconds (ms)."""
+    if len(arrivals) < 3:
+        return {}
+    now = time.monotonic()
+    recent = [t for t in arrivals if now - t <= WINDOW_SEC]
+    if len(recent) < 3:
+        return {"stale": now - arrivals[-1]}
+    gaps = np.diff(np.array(recent)) * 1000.0
+    out: Dict[str, Any] = {
+        "rate": (len(recent) - 1) / max(1e-6, recent[-1] - recent[0]),
+        "avg": float(gaps.mean()), "min": float(gaps.min()), "max": float(gaps.max()),
+        "jitter": float(gaps.std()), "age": now - recent[-1],
+    }
+    if target_hz > 0:
+        expected = 1000.0 / target_hz
+        late = np.where(gaps > expected * 1.5)[0]
+        out["late"] = int(late.size)
+        out["late_max"] = float(gaps[late].max()) if late.size else 0.0
+        out["target_ms"] = expected
+    return out
+
+
+class ViewArea:
+    def __init__(self, call: Callable[..., Dict[str, Any]], is_connected: Callable[[], bool]) -> None:
+        self._call = call
+        self._is_connected = is_connected
+        self.streams: List[Stream] = []
+        self.views: List[Optional[View]] = [None] * MAX_VIEWS
+        self.layout = "2x2"
+        self.selected: Optional[int] = None
+        self._last_inspect = 0.0
+        self.width = 900
+
+    # ---- build --------------------------------------------------------------
+
+    def build(self, parent: int | str) -> None:
+        with dpg.texture_registry():
+            blank = [0.0] * (TEX_W * TEX_H * 4)
+            for i in range(MAX_VIEWS):
+                dpg.add_dynamic_texture(TEX_W, TEX_H, blank, tag=f"view{i}_tex")
+        with dpg.group(parent=parent):
+            with dpg.group(horizontal=True):
+                dpg.add_button(tag="va_btn_src", label="+ 소스 추가", callback=self._toggle_sources)
+                dpg.bind_item_theme("va_btn_src", "th_primary")
+                dpg.add_spacer(width=16)
+                dpg.add_text("배치", color=C_MUTED)
+                for key, label in (("1", "1"), ("1x2", "1|1"), ("2x2", "2×2")):
+                    dpg.add_button(tag=f"va_lay_{key}", label=label, width=56,
+                                   callback=lambda s, a, u: self._set_layout(u), user_data=key)
+                dpg.add_spacer(width=16)
+                dpg.add_button(tag="va_btn_freeze", label="모두 정지", callback=self._freeze_all)
+            with dpg.child_window(tag="va_sources", height=230, show=False, border=True):
+                with dpg.group(horizontal=True):
+                    dpg.add_text("시뮬레이터가 보내는 데이터 스트림", color=C_TEXT)
+                    dpg.add_button(label="새로 고침", callback=self.refresh_sources)
+                    dpg.add_text("", tag="va_src_note", color=C_FAINT)
+                with dpg.table(tag="va_src_table", header_row=True, row_background=True,
+                               policy=dpg.mvTable_SizingStretchProp, scrollY=True, height=-1):
+                    dpg.add_table_column(label="종류", init_width_or_weight=0.8)
+                    dpg.add_table_column(label="네트워크 · 템플릿", init_width_or_weight=3.0)
+                    dpg.add_table_column(label="포트", init_width_or_weight=0.8)
+                    dpg.add_table_column(label="상태", init_width_or_weight=1.0)
+                    dpg.add_table_column(label="", init_width_or_weight=1.0)
+            dpg.add_text("소스를 추가하면 여기에 뷰가 생깁니다.", tag="va_empty", color=C_FAINT)
+            with dpg.group(tag="va_grid"):
+                for row in range(2):
+                    with dpg.group(horizontal=True, tag=f"va_row{row}"):
+                        for col in range(2):
+                            self._build_view_frame(row * 2 + col)
+            with dpg.child_window(tag="va_inspect", height=190, border=True, show=False):
+                with dpg.group(horizontal=True):
+                    dpg.add_text("검사: -", tag="va_ins_title", color=C_TEXT)
+                with dpg.table(header_row=False, policy=dpg.mvTable_SizingStretchSame):
+                    for _ in range(4):
+                        dpg.add_table_column()
+                    for r in range(2):
+                        with dpg.table_row():
+                            for c in range(4):
+                                with dpg.group():
+                                    dpg.add_text("", tag=f"va_k{r}{c}", color=C_FAINT)
+                                    dpg.add_text("-", tag=f"va_v{r}{c}")
+                dpg.add_text("", tag="va_ins_interval", color=C_MUTED)
+                with dpg.group(horizontal=True):
+                    dpg.add_button(tag="va_btn_freeze_one", label="프레임 정지", callback=self._toggle_freeze_selected)
+                    dpg.add_button(label="프레임 저장 (PNG)", callback=self._save_selected)
+                    dpg.add_button(label="뷰 닫기", callback=lambda: self.close_view(self.selected))
+        self._set_layout("2x2")
+
+    def _build_view_frame(self, i: int) -> None:
+        with dpg.child_window(tag=f"view{i}_box", width=420, height=280, border=True, show=False):
+            with dpg.group(horizontal=True):
+                dpg.add_button(tag=f"view{i}_title", label="-", callback=lambda s, a, u: self.select(u), user_data=i)
+                dpg.add_text("●", tag=f"view{i}_dot", color=C_FAINT)
+                dpg.add_text("-", tag=f"view{i}_rate", color=C_MUTED)
+                dpg.add_button(label="x", width=30, callback=lambda s, a, u: self.close_view(u), user_data=i)
+            dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225)
+            with dpg.item_handler_registry(tag=f"view{i}_handlers"):
+                dpg.add_item_clicked_handler(callback=lambda s, a, u: self.select(u), user_data=i)
+            dpg.bind_item_handler_registry(f"view{i}_img", f"view{i}_handlers")
+
+    # ---- sources ------------------------------------------------------------
+
+    def _toggle_sources(self) -> None:
+        show = not dpg.is_item_shown("va_sources")
+        dpg.configure_item("va_sources", show=show)
+        if show:
+            self.refresh_sources()
+
+    def refresh_sources(self) -> None:
+        if not self._is_connected():
+            dpg.set_value("va_src_note", "연결되어 있지 않습니다")
+            return
+        dpg.set_value("va_src_note", "불러오는 중…")
+
+        def work() -> List[Stream]:
+            nets = self._call("ListNetworks").get("networks", [])
+            out = []
+            for n in nets:
+                if n.get("direction") != "NETWORK_DIRECTION_SEND" or n.get("protocol") != "NETWORK_PROTOCOL_UDP":
+                    continue
+                addr = n.get("address") or {}
+                out.append(Stream(name=n.get("name", ""), template=n.get("template_name", ""),
+                                  port=int(addr.get("port", 0)), ip=addr.get("ip", ""),
+                                  hz=int(n.get("hz", 0)), active=bool(n.get("active")),
+                                  entities=list(n.get("entity_ids", []))))
+            return out
+
+        def worker() -> None:
+            try:
+                streams = work()
+            except Exception as exc:
+                ui_queue.post(lambda e=exc: (dpg.set_value("va_src_note", f"실패: {e}"),
+                                             log_store.error("보기", f"ListNetworks 실패: {e}")))
+                return
+            ui_queue.post(lambda s=streams: self._fill_sources(s))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _fill_sources(self, streams: List[Stream]) -> None:
+        self.streams = streams
+        dpg.delete_item("va_src_table", children_only=True, slot=1)
+        open_ports = {v.stream.port for v in self.views if v}
+        for st in streams:
+            with dpg.table_row(parent="va_src_table"):
+                dpg.add_text(st.kind)
+                owner = f" · {', '.join(st.entities)}" if st.entities else ""
+                dpg.add_text(f"{st.name}{owner}  ({st.template})")
+                dpg.add_text(str(st.port))
+                dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT)
+                if st.port in open_ports:
+                    dpg.add_text("표시 중", color=C_ACCENT)
+                elif st.supported:
+                    dpg.add_button(label="추가", callback=lambda s, a, u: self.add_view(u), user_data=st)
+                else:
+                    dpg.add_text("다음 단계", color=C_FAINT)
+        n_cam = sum(1 for s in streams if s.supported)
+        dpg.set_value("va_src_note", f"{len(streams)}개 · 표시 가능 {n_cam}개")
+
+    # ---- views --------------------------------------------------------------
+
+    def add_view(self, stream: Stream) -> None:
+        slot = next((i for i, v in enumerate(self.views) if v is None), None)
+        if slot is None:
+            log_store.warn("보기", "뷰는 최대 4개입니다. 하나를 닫고 추가하세요.")
+            return
+        view = View(index=slot, stream=stream)
+        try:
+            view.receiver = self._make_receiver(view)
+            view.receiver.start()
+        except Exception as exc:
+            log_store.error("보기", f"{stream.name} 수신 시작 실패 (포트 {stream.port}): {exc}")
+            return
+        self.views[slot] = view
+        dpg.configure_item(view.tag("title"), label=f"{stream.name}")
+        dpg.set_value(view.tag("rate"), "대기")
+        log_store.info("보기", f"{stream.name} 수신 시작 · UDP {stream.port} · {CAMERA_TEMPLATES[stream.template]}")
+        if self.selected is None:
+            self.selected = slot
+        if self.layout == "1":
+            self.selected = slot
+        self._apply_views()
+        if dpg.is_item_shown("va_sources"):
+            self._fill_sources(self.streams)
+
+    def _make_receiver(self, view: View) -> Any:
+        st = view.stream
+        if st.template == TPL_RGB:
+            return CameraReceiver(ip="0.0.0.0", port=st.port, show=False,
+                                  on_frame=lambda f, v=view: self._on_frame(v, f, ""))
+        if st.template == TPL_H264:
+            return CameraH264Receiver(ip="0.0.0.0", port=st.port,
+                                      on_frame=lambda f, info, v=view: self._on_frame(v, f, ""))
+        return CameraSensorReceiver(ip="0.0.0.0", port=st.port, tmpl_path=resolve_template_path(TPL_RGB_BBOX),
+                                    on_packet=lambda p, v=view: self._on_bbox(v, p))
+
+    def close_view(self, slot: Optional[int]) -> None:
+        if slot is None or self.views[slot] is None:
+            return
+        view = self.views[slot]
+        try:
+            view.receiver.stop()
+        except Exception:
+            pass
+        self.views[slot] = None
+        log_store.info("보기", f"{view.stream.name} 수신 중지")
+        if self.selected == slot:
+            self.selected = next((i for i, v in enumerate(self.views) if v), None)
+        self._apply_views()
+        if dpg.is_item_shown("va_sources"):
+            self._fill_sources(self.streams)
+
+    def stop_all(self) -> None:
+        for i in range(MAX_VIEWS):
+            self.close_view(i)
+
+    def select(self, slot: int) -> None:
+        if self.views[slot] is not None:
+            self.selected = slot
+            self._apply_views()
+
+    # ---- frames (receiver threads) -----------------------------------------
+
+    def _on_bbox(self, view: View, packet: dict) -> None:
+        frame = packet.get("frame")
+        if frame is None:
+            return
+        objects = packet.get("objects", [])
+        self._on_frame(view, frame, f"객체 {int(packet.get('object_count', len(objects)))}",
+                       lambda f: draw_bbox_overlays(f, objects)[0])
+
+    def _on_frame(self, view: View, frame: np.ndarray, extra: str,
+                  overlay: Optional[Callable[[np.ndarray], np.ndarray]] = None) -> None:
+        now = time.monotonic()
+        with view.lock:
+            view.arrivals.append(now)
+            view.frames += 1
+        if view.frozen or now - view.last_draw < DRAW_INTERVAL:
+            return
+        view.last_draw = now
+        if overlay is not None:
+            frame = overlay(frame)
+        h, w = frame.shape[:2]
+        view.last_frame = frame
+        view.src_size = f"{w}×{h}"
+        view.extra = extra
+        scale = min(TEX_W / max(1, w), TEX_H / max(1, h), 1.0)
+        tw, th = max(1, int(w * scale)), max(1, int(h * scale))
+        canvas = np.zeros((TEX_H, TEX_W, 4), dtype=np.float32)
+        canvas[:th, :tw, :] = cv2.cvtColor(cv2.resize(frame, (tw, th), interpolation=cv2.INTER_AREA),
+                                           cv2.COLOR_BGR2RGBA).astype(np.float32) / 255.0
+        data = canvas.ravel()
+        ui_queue.post(lambda v=view, d=data, a=tw / th: self._show_frame(v, d, a, tw, th))
+
+    def _show_frame(self, view: View, data: np.ndarray, aspect: float, tw: int, th: int) -> None:
+        if self.views[view.index] is not view:
+            return
+        dpg.set_value(f"view{view.index}_tex", data)
+        dpg.configure_item(view.tag("img"), uv_max=(tw / TEX_W, th / TEX_H))
+        view.aspect = aspect  # type: ignore[attr-defined]
+
+    # ---- layout -------------------------------------------------------------
+
+    def _set_layout(self, key: str) -> None:
+        self.layout = key
+        for k in ("1", "1x2", "2x2"):
+            dpg.bind_item_theme(f"va_lay_{k}", "th_selected" if k == key else 0)
+        self._apply_views()
+
+    def set_size(self, width: int, height: int) -> None:
+        self.width, self.height = width, height
+        self._apply_views()
+
+    def _apply_views(self) -> None:
+        open_slots = [i for i, v in enumerate(self.views) if v]
+        if self.layout == "1":
+            shown = [self.selected] if self.selected is not None else []
+            cols = 1
+        elif self.layout == "1x2":
+            shown = open_slots[:2]
+            cols = 2
+        else:
+            shown = open_slots
+            cols = 2
+        rows = max(1, (len(shown) + cols - 1) // cols) if shown else 1
+        width = getattr(self, "width", 900)
+        height = getattr(self, "height", 600)
+        inspect_h = 200 if open_slots else 0
+        sources_h = 240 if dpg.is_item_shown("va_sources") else 0
+        box_w = int((width - 24 - 8 * (cols - 1)) / cols)
+        box_h = int(max(160, (height - 60 - inspect_h - sources_h - 8 * (rows - 1)) / rows))
+        img_w = box_w - 20
+        img_h = box_h - 56
+        # Keep 16:9 inside the box.
+        if img_w * 9 / 16 > img_h:
+            img_w = int(img_h * 16 / 9)
+        else:
+            img_h = int(img_w * 9 / 16)
+        # Rebuild row grouping: slot boxes live in fixed rows; move them to match the layout.
+        for i in range(MAX_VIEWS):
+            dpg.configure_item(f"view{i}_box", show=False)
+        for pos, slot in enumerate(shown):
+            row = pos // cols
+            dpg.move_item(f"view{slot}_box", parent=f"va_row{row}")
+            dpg.configure_item(f"view{slot}_box", show=True, width=box_w, height=box_h)
+            dpg.configure_item(f"view{slot}_img", width=img_w, height=img_h)
+            sel = slot == self.selected
+            dpg.bind_item_theme(f"view{slot}_title", "th_selected" if sel else 0)
+        dpg.configure_item("va_empty", show=not open_slots)
+        dpg.configure_item("va_inspect", show=bool(open_slots))
+
+    # ---- inspector ----------------------------------------------------------
+
+    def tick(self) -> None:
+        """Called once per frame from the UI loop; refreshes rates and the inspector twice a second."""
+        now = time.monotonic()
+        if now - self._last_inspect < 0.5:
+            return
+        self._last_inspect = now
+        for view in self.views:
+            if view is None:
+                continue
+            with view.lock:
+                arrivals = list(view.arrivals)
+            stats = interval_stats(arrivals, view.stream.hz)
+            if not stats or "rate" not in stats:
+                color = C_WARN if arrivals else C_FAINT
+                dpg.set_value(view.tag("rate"), "수신 없음" if arrivals else "대기")
+                dpg.configure_item(view.tag("dot"), color=color)
+            else:
+                late = stats.get("late", 0)
+                dpg.set_value(view.tag("rate"), f"{stats['rate']:.1f} Hz" + (" · 정지" if view.frozen else ""))
+                dpg.configure_item(view.tag("dot"), color=C_WARN if late or stats["age"] > 1.0 else C_PASS)
+            if view.index == self.selected:
+                self._fill_inspector(view, stats)
+
+    def _fill_inspector(self, view: View, stats: Dict[str, Any]) -> None:
+        st = view.stream
+        dpg.set_value("va_ins_title", f"검사: {st.name}")
+        target = f"{st.hz} Hz" if st.hz else "-"
+        rate = f"{stats['rate']:.1f} Hz" if "rate" in stats else "-"
+        age = stats.get("age", stats.get("stale"))
+        cells = [
+            ("템플릿", CAMERA_TEMPLATES.get(st.template, st.template)), ("해상도", view.src_size),
+            ("수신 주기", rate), ("목표 주기", target),
+            ("포트", f"UDP {st.port}"), ("받은 프레임", f"{view.frames:,}"),
+            ("마지막 수신", f"{age:.2f} s 전" if age is not None else "-"), ("비고", view.extra or "-"),
+        ]
+        for n, (k, v) in enumerate(cells):
+            r, c = divmod(n, 4)
+            dpg.set_value(f"va_k{r}{c}", k)
+            dpg.set_value(f"va_v{r}{c}", v)
+        if "avg" in stats:
+            text = (f"수신 간격 (최근 {WINDOW_SEC:.0f} s)  평균 {stats['avg']:.1f} ms · 최소 {stats['min']:.1f} · "
+                    f"최대 {stats['max']:.1f} · 지터 ±{stats['jitter']:.1f}")
+            late = stats.get("late")
+            if late is not None:
+                text += f"   |   목표 이탈 {late}회" + (f" (최대 {stats['late_max']:.0f} ms)" if late else " · 이탈 없음")
+            dpg.set_value("va_ins_interval", text)
+            dpg.configure_item("va_ins_interval", color=C_WARN if late else C_MUTED)
+        else:
+            dpg.set_value("va_ins_interval", "수신 간격: 데이터를 기다리는 중")
+            dpg.configure_item("va_ins_interval", color=C_FAINT)
+        dpg.configure_item("va_btn_freeze_one", label="재개" if view.frozen else "프레임 정지")
+
+    # ---- actions ------------------------------------------------------------
+
+    def _toggle_freeze_selected(self) -> None:
+        if self.selected is not None and self.views[self.selected]:
+            view = self.views[self.selected]
+            view.frozen = not view.frozen
+
+    def _freeze_all(self) -> None:
+        open_views = [v for v in self.views if v]
+        freeze = not all(v.frozen for v in open_views)
+        for v in open_views:
+            v.frozen = freeze
+        dpg.configure_item("va_btn_freeze", label="모두 재개" if freeze else "모두 정지")
+
+    def _save_selected(self) -> None:
+        if self.selected is None or self.views[self.selected] is None:
+            return
+        view = self.views[self.selected]
+        if view.last_frame is None:
+            log_store.warn("보기", "저장할 프레임이 아직 없습니다")
+            return
+        os.makedirs(CAPTURE_DIR, exist_ok=True)
+        name = f"{time.strftime('%Y%m%d_%H%M%S')}_{view.stream.name.replace(' ', '_')}.png"
+        path = os.path.join(CAPTURE_DIR, name)
+        cv2.imwrite(path, view.last_frame)
+        log_store.info("보기", f"프레임 저장: {path}")
