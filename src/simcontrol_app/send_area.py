@@ -202,12 +202,40 @@ class SendArea:
             dpg.add_button(tag=f"sa_tgt_{i}", parent="sa_targets", width=-1, height=52,
                            label=f"{owner} · {t.template}\nUDP {t.port} · {t.name}",
                            callback=lambda s, a, u: self.select(u), user_data=i)
-        note = f"{len(self.targets)}개"
+            dpg.bind_item_handler_registry(f"sa_tgt_{i}", self._target_handlers())
+        note = f"{len(self.targets)}개 · 더블클릭하면 시뮬레이터 카메라가 그 차량을 따라갑니다"
         if skipped:
             note += f" · 템플릿 파일이 없어 뺀 것 {skipped}개"
         if not self.targets:
             note = "수신 네트워크가 없습니다. 시뮬레이터 편집 모드에서 Vehicle Manual Control 등을 만드세요."
         dpg.set_value("sa_targets_note", note)
+
+    def _target_handlers(self) -> str:
+        if not dpg.does_item_exist("sa_tgt_handlers"):
+            with dpg.item_handler_registry(tag="sa_tgt_handlers"):
+                dpg.add_item_double_clicked_handler(callback=self._on_target_double_click)
+        return "sa_tgt_handlers"
+
+    def _on_target_double_click(self, sender: Any, app_data: Any) -> None:
+        item = app_data[1] if isinstance(app_data, (list, tuple)) and len(app_data) > 1 else app_data
+        index = dpg.get_item_user_data(item)
+        if not isinstance(index, int) or index >= len(self.targets):
+            return
+        entities = self.targets[index].entities
+        if not entities:
+            return
+        entity = entities[0]
+
+        def worker() -> None:
+            try:
+                self._call("SetViewpoint", follow={"entity_id": entity, "mode": "VIEWPOINT_MODE_FOCUS"})
+            except Exception as exc:
+                reason = str(exc)
+                hint = " (차량 따라가기는 Play 모드에서만 됩니다)" if "WRONG_MODE" in reason else ""
+                ui_queue.post(lambda r=reason, h=hint: log_store.warn("보내기", f"카메라 이동 실패: {r}{h}"))
+                return
+            ui_queue.post(lambda: log_store.info("보내기", f"시뮬레이터 카메라 → {entity}"))
+        threading.Thread(target=worker, daemon=True).start()
 
     def select(self, index: int) -> None:
         if self.target is self.targets[index]:
