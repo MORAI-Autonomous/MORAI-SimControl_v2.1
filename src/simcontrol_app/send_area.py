@@ -44,10 +44,12 @@ def _field_range(name: str):
     low = name.lower()
     if "throttle" in low or "brake" in low:
         return 0.0, 1.0
+    if "steer" in low:
+        # steering_wheel_angle is a normalized input (-1..1, +left) despite its name; see
+        # ManualControl in entity_control.proto. Larger values are clamped to full lock.
+        return -1.0, 1.0
     if "angle" in low:
         return -540.0, 540.0
-    if "steer" in low:
-        return -1.0, 1.0
     if "velocity" in low or "speed" in low:
         return 0.0, 100.0
     return -100.0, 100.0
