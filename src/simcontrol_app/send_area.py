@@ -433,6 +433,17 @@ class SendArea:
             self._fb_receiver = None
         self._fb_message = None
 
+    def _fit_form_card(self) -> None:
+        # The card holds a variable number of rows (fields, keyboard limits); grow it to its content
+        # so the send buttons are never pushed out of sight.
+        if not dpg.is_item_shown("sa_form_body"):
+            return
+        bottom = max((dpg.get_item_pos(c)[1] + dpg.get_item_rect_size(c)[1]
+                      for c in dpg.get_item_children("sa_form_body", 1) if dpg.is_item_shown(c)), default=0)
+        want = int(bottom + 16) if bottom else 330  # child positions are relative to the card
+        if abs(want - dpg.get_item_height("sa_form_card")) > 2:
+            dpg.configure_item("sa_form_card", height=max(120, want))
+
     def tick(self, area_shown: bool) -> None:
         if self.input_mode == "keys" and self._sending.is_set():
             self._apply_keys()
@@ -440,6 +451,7 @@ class SendArea:
         if not area_shown or now - self._last_ui < 0.1:
             return
         self._last_ui = now
+        self._fit_form_card()
         if self._sending.is_set():
             text = f"보낸 메시지 {self.sent:,} · {int(dpg.get_value('sa_hz'))} Hz"
             if self.input_mode == "keys":
