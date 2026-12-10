@@ -122,7 +122,7 @@ class SendArea:
                                                   max_value=100, min_clamped=True, max_clamped=True)
                                 dpg.add_text("Hz", tag="sa_hz_unit", color=C_MUTED)
                                 dpg.add_spacer(width=24)
-                                dpg.add_text("입력", color=C_MUTED)
+                                dpg.add_text("SimControl 입력", color=C_MUTED)
                                 add_switch("sa_sw_input", "키보드", off_label="슬라이더", default=False,
                                            callback=lambda on: self._set_input_mode("keys" if on else "slider"))
                             dpg.add_text("", tag="sa_mode_help", color=C_FAINT, wrap=700)
@@ -279,7 +279,7 @@ class SendArea:
             help_text = "현재 값을 한 번 보냅니다."
         elif self.input_mode == "keys":
             help_text = ("[▶ 키보드 운전 시작] 을 누른 뒤 W 가속 · S 제동 · A/D 조향. 키를 떼면 0 으로 돌아갑니다. "
-                         "이 창이 앞에 있을 때만 동작합니다.")
+                         "이 창이 앞에 있을 때만 동작합니다. 차량의 Control Source 는 바꾸지 않습니다.")
         else:
             help_text = "멈출 때까지 정한 주기로 계속 보냅니다. 슬라이더를 움직이면 바로 반영됩니다."
         dpg.set_value("sa_mode_help", help_text)
@@ -382,7 +382,8 @@ class SendArea:
             "throttle": 0.6 if dpg.is_key_down(dpg.mvKey_W) else 0.0,
             "brake": 1.0 if dpg.is_key_down(dpg.mvKey_S) else 0.0,
         }
-        steer = (-1 if dpg.is_key_down(dpg.mvKey_A) else 0) + (1 if dpg.is_key_down(dpg.mvKey_D) else 0)
+        # Positive steering turns left (ROS REP-103), so A is + and D is -.
+        steer = (1 if dpg.is_key_down(dpg.mvKey_A) else 0) - (1 if dpg.is_key_down(dpg.mvKey_D) else 0)
         for key in self.values:
             low = key.lower()
             if low in keys:
