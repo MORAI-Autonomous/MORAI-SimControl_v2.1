@@ -144,47 +144,50 @@ class ViewArea:
             blank = [0.0] * (TEX_W * TEX_H * 4)
             for i in range(MAX_VIEWS):
                 dpg.add_dynamic_texture(TEX_W, TEX_H, blank, tag=f"view{i}_tex")
-        with dpg.group(parent=parent):
-            with dpg.group(horizontal=True):
-                dpg.add_button(tag="va_btn_src", label="+ 소스 추가", callback=self._toggle_sources)
-                dpg.bind_item_theme("va_btn_src", "th_primary")
-                dpg.add_spacer(width=16)
-                dpg.add_text("배치", color=C_MUTED)
-                for key, label in (("1", "1"), ("1x2", "1|1"), ("2x2", "2×2")):
-                    dpg.add_button(tag=f"va_lay_{key}", label=label, width=56,
-                                   callback=lambda s, a, u: self._set_layout(u), user_data=key)
-                dpg.add_spacer(width=16)
-                dpg.add_button(tag="va_btn_freeze", label="모두 정지", callback=self._freeze_all)
-            with dpg.child_window(tag="va_sources", height=230, show=False, border=True):
+        with dpg.group(parent=parent, tag="va_outer", horizontal=True):
+            with dpg.child_window(tag="va_left", border=False):
                 with dpg.group(horizontal=True):
-                    dpg.add_text("시뮬레이터가 보내는 데이터 스트림", color=C_TEXT)
-                    dpg.add_button(label="새로 고침", callback=self.refresh_sources)
-                    dpg.add_text("", tag="va_src_note", color=C_FAINT)
-                with dpg.table(tag="va_src_table", header_row=True, row_background=True,
-                               policy=dpg.mvTable_SizingStretchProp, scrollY=True, height=-1):
-                    dpg.add_table_column(label="종류", init_width_or_weight=0.8)
-                    dpg.add_table_column(label="네트워크 · 템플릿", init_width_or_weight=3.0)
-                    dpg.add_table_column(label="포트", init_width_or_weight=0.8)
-                    dpg.add_table_column(label="상태", init_width_or_weight=1.0)
-                    dpg.add_table_column(label="", init_width_or_weight=1.0)
-            dpg.add_text("소스를 추가하면 여기에 뷰가 생깁니다.", tag="va_empty", color=C_FAINT)
-            with dpg.group(tag="va_main", horizontal=True):
-                with dpg.group(tag="va_grid"):
-                    for row in range(2):
-                        with dpg.group(horizontal=True, tag=f"va_row{row}"):
-                            for col in range(2):
-                                self._build_view_frame(row * 2 + col)
-                with dpg.child_window(tag="va_inspect", width=INSPECT_W, border=True, show=False):
-                    dpg.add_text("검사: -", tag="va_ins_title", color=C_TEXT)
-                    self._build_kv("va_info", INFO_ROWS)
-                    dpg.add_spacer(height=4)
-                    dpg.add_text(f"수신 간격 (최근 {WINDOW_SEC:.0f} s)", color=C_MUTED)
-                    self._build_kv("va_int", INTERVAL_ROWS)
-                    dpg.add_spacer(height=4)
-                    dpg.add_button(tag="va_btn_freeze_one", label="프레임 정지", width=-1,
-                                   callback=self._toggle_freeze_selected)
-                    dpg.add_button(label="프레임 저장 (PNG)", width=-1, callback=self._save_selected)
-                    dpg.add_button(label="뷰 닫기", width=-1, callback=lambda: self.close_view(self.selected))
+                    dpg.add_button(tag="va_btn_src", label="+ 소스 추가", callback=self._toggle_sources)
+                    dpg.bind_item_theme("va_btn_src", "th_primary")
+                    dpg.add_spacer(width=16)
+                    dpg.add_text("배치", color=C_MUTED)
+                    for key, label in (("1", "1"), ("1x2", "1|1"), ("2x2", "2×2")):
+                        dpg.add_button(tag=f"va_lay_{key}", label=label, width=56,
+                                       callback=lambda s, a, u: self._set_layout(u), user_data=key)
+                    dpg.add_spacer(width=16)
+                    dpg.add_button(tag="va_btn_freeze", label="모두 정지", callback=self._freeze_all)
+                with dpg.child_window(tag="va_sources", height=230, show=False, border=True):
+                    with dpg.group(horizontal=True):
+                        dpg.add_text("시뮬레이터가 보내는 데이터 스트림", color=C_TEXT)
+                        dpg.add_button(label="새로 고침", callback=self.refresh_sources)
+                        dpg.add_text("", tag="va_src_note", color=C_FAINT)
+                    with dpg.table(tag="va_src_table", header_row=True, row_background=True,
+                                   policy=dpg.mvTable_SizingStretchProp, scrollY=True, height=-1):
+                        dpg.add_table_column(label="종류", init_width_or_weight=0.8)
+                        dpg.add_table_column(label="네트워크 · 템플릿", init_width_or_weight=3.0)
+                        dpg.add_table_column(label="포트", init_width_or_weight=0.8)
+                        dpg.add_table_column(label="상태", init_width_or_weight=1.0)
+                        dpg.add_table_column(label="", init_width_or_weight=1.0)
+                dpg.add_text("소스를 추가하면 여기에 뷰가 생깁니다.", tag="va_empty", color=C_FAINT)
+                with dpg.group(tag="va_main"):
+                    with dpg.group(tag="va_grid"):
+                        for row in range(2):
+                            with dpg.group(horizontal=True, tag=f"va_row{row}"):
+                                for col in range(2):
+                                    self._build_view_frame(row * 2 + col)
+                    with dpg.child_window(tag="va_inspect", width=INSPECT_W, border=True, show=False):
+                        dpg.add_text("검사: -", tag="va_ins_title", color=C_TEXT)
+                        self._build_kv("va_info", INFO_ROWS)
+                        dpg.add_spacer(height=4)
+                        dpg.add_text(f"수신 간격 (최근 {WINDOW_SEC:.0f} s)", color=C_MUTED)
+                        self._build_kv("va_int", INTERVAL_ROWS)
+                        dpg.add_spacer(height=4)
+                        dpg.add_button(tag="va_btn_freeze_one", label="프레임 정지", width=-1,
+                                       callback=self._toggle_freeze_selected)
+                        dpg.add_button(label="프레임 저장 (PNG)", width=-1, callback=self._save_selected)
+                        dpg.add_button(label="뷰 닫기", width=-1, callback=lambda: self.close_view(self.selected))
+        # The inspector is a property panel on the far right, full height of the area.
+        dpg.move_item("va_inspect", parent="va_outer")
         self._set_layout("2x2")
 
     @staticmethod
@@ -395,13 +398,16 @@ class ViewArea:
         width = getattr(self, "width", 900)
         height = getattr(self, "height", 600)
         side = width >= SIDE_MIN_W
+        has_views = bool(open_slots)
+        left_w = width - (INSPECT_W + 8 if side and has_views else 0)
+        left_h = height if side or not has_views else height - INSPECT_BELOW_H - 8
+        dpg.configure_item("va_outer", horizontal=side)
+        dpg.configure_item("va_left", width=left_w, height=left_h)
+        dpg.configure_item("va_inspect", width=INSPECT_W if side else width,
+                           height=height if side else INSPECT_BELOW_H)
         sources_h = 240 if dpg.is_item_shown("va_sources") else 0
-        avail_h = height - 60 - sources_h
-        grid_w = width - (INSPECT_W + 12 if side and open_slots else 0)
-        grid_h = avail_h if side or not open_slots else avail_h - INSPECT_BELOW_H - 8
-        dpg.configure_item("va_main", horizontal=side)
-        dpg.configure_item("va_inspect", width=INSPECT_W if side else width - 24,
-                           height=max(200, avail_h) if side else INSPECT_BELOW_H)
+        grid_w = left_w
+        grid_h = left_h - 60 - sources_h
         box_w = int((grid_w - 24 - 8 * (cols - 1)) / cols)
         box_h = int(max(160, (grid_h - 8 * (rows - 1)) / rows))
         img_w = box_w - 20
