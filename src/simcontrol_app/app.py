@@ -95,9 +95,9 @@ def _run_async(fn: Callable[[], Any], on_done: Callable[[Any], None],
         try:
             result = fn()
         except Exception as exc:  # reported on the UI thread
-            ui_queue.post(lambda: on_error(exc))
+            ui_queue.post(lambda e=exc: on_error(e))
             return
-        ui_queue.post(lambda: on_done(result))
+        ui_queue.post(lambda r=result: on_done(r))
     threading.Thread(target=worker, daemon=True).start()
 
 
@@ -113,6 +113,7 @@ class SimControlApp:
         self.log_follow = True
         self.drawer_open = True
         self._poll_stop = threading.Event()
+        self.title_font = 0
 
     # ---- build --------------------------------------------------------------
 
@@ -134,7 +135,11 @@ class SimControlApp:
                         dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
                         dpg.add_font_range_hint(dpg.mvFontRangeHint_Korean)
                         dpg.add_font_range(0x2000, 0x27FF)
+                    with dpg.font(path, 30) as title_font:
+                        dpg.add_font_range_hint(dpg.mvFontRangeHint_Default)
+                        dpg.add_font_range_hint(dpg.mvFontRangeHint_Korean)
                 dpg.bind_font(font)
+                self.title_font = title_font
                 return
 
     def _build_theme(self) -> None:
@@ -168,36 +173,48 @@ class SimControlApp:
                 dpg.add_theme_color(dpg.mvThemeCol_Text, (168, 197, 255))
 
     def _build_start(self) -> None:
+        card_w, card_h = 420, 300
         dpg.add_spacer(height=24)
         with dpg.group(horizontal=True):
             dpg.add_spacer(width=40)
-            with dpg.group(width=620):
+            with dpg.group():
                 dpg.add_text("MORAI SIMCONTROL", color=C_FAINT)
-                dpg.add_text("시뮬레이터 연결 준비")
-                dpg.add_spacer(height=8)
-                with dpg.child_window(height=90, border=True):
-                    dpg.add_text("STEP 01  시뮬레이터 상태", color=C_FAINT)
-                    dpg.add_text("○ 확인 전 · 연결하면 상태를 표시합니다", tag="st_sim", color=C_MUTED)
-                with dpg.child_window(height=130, border=True):
-                    dpg.add_text("STEP 02  연결", color=C_FAINT)
-                    with dpg.group(horizontal=True):
-                        dpg.add_input_text(tag="in_host", default_value=DEFAULT_HOST, width=200)
-                        dpg.add_input_int(tag="in_port", default_value=DEFAULT_PORT, width=120, step=0)
-                        dpg.add_button(tag="btn_connect", label="연결", width=120, callback=self._on_connect)
+                title = dpg.add_text("시뮬레이터 연결 준비")
+                if self.title_font:
+                    dpg.bind_item_font(title, self.title_font)
+                dpg.add_spacer(height=12)
+                with dpg.group(horizontal=True):
+                    with dpg.child_window(width=card_w, height=card_h, border=True):
+                        dpg.add_text("STEP 01", color=C_FAINT)
+                        dpg.add_text("시뮬레이터 상태")
+                        dpg.add_spacer(height=8)
+                        dpg.add_text("○ 확인 전 · 연결하면 상태를 표시합니다", tag="st_sim",
+                                     color=C_MUTED, wrap=card_w - 30)
+                    with dpg.child_window(width=card_w, height=card_h, border=True):
+                        dpg.add_text("STEP 02", color=C_FAINT)
+                        dpg.add_text("연결")
+                        dpg.add_spacer(height=8)
+                        with dpg.group(horizontal=True):
+                            dpg.add_input_text(tag="in_host", default_value=DEFAULT_HOST, width=220)
+                            dpg.add_input_int(tag="in_port", default_value=DEFAULT_PORT, width=-1, step=0)
+                        dpg.add_button(tag="btn_connect", label="연결", width=-1, height=36,
+                                       callback=self._on_connect)
                         dpg.bind_item_theme("btn_connect", "th_primary")
-                    dpg.add_text("", tag="st_connect", color=C_MUTED)
-                with dpg.child_window(height=190, border=True):
-                    dpg.add_text("STEP 03  시나리오 선택", color=C_FAINT)
-                    with dpg.group(tag="grp_not_connected"):
-                        dpg.add_text("연결하면 지금 열린 시나리오가 보입니다.", color=C_MUTED)
-                    with dpg.group(tag="grp_connected", show=False):
-                        dpg.add_text("", tag="st_current")
-                        dpg.add_button(tag="btn_enter", label="그대로 시작", width=160, callback=self._enter_workspace)
-                        dpg.bind_item_theme("btn_enter", "th_primary")
-                        with dpg.collapsing_header(label="다른 Suite 열기", default_open=False):
-                            with dpg.group(horizontal=True):
-                                dpg.add_input_text(tag="in_suite", hint="Suite 경로", width=420)
-                                dpg.add_button(label="열고 시작", callback=self._on_open_suite)
+                        dpg.add_text("", tag="st_connect", color=C_MUTED, wrap=card_w - 30)
+                    with dpg.child_window(width=card_w, height=card_h, border=True):
+                        dpg.add_text("STEP 03", color=C_FAINT)
+                        dpg.add_text("시나리오 선택")
+                        dpg.add_spacer(height=8)
+                        with dpg.group(tag="grp_not_connected"):
+                            dpg.add_text("연결하면 지금 열린 시나리오가 보입니다.", color=C_MUTED)
+                        with dpg.group(tag="grp_connected", show=False):
+                            dpg.add_text("", tag="st_current", wrap=card_w - 30)
+                            dpg.add_button(tag="btn_enter", label="그대로 시작", width=-1, height=36,
+                                           callback=self._enter_workspace)
+                            dpg.bind_item_theme("btn_enter", "th_primary")
+                            with dpg.collapsing_header(label="다른 Suite 열기", default_open=False):
+                                dpg.add_input_text(tag="in_suite", hint="Suite 경로", width=-1)
+                                dpg.add_button(label="열고 시작", width=-1, callback=self._on_open_suite)
 
     def _build_workspace(self) -> None:
         with dpg.child_window(tag="topbar", height=52, border=False):
@@ -335,10 +352,10 @@ class SimControlApp:
                         tm = self.link.call("GetTimeMode")
                     except Exception:
                         tm = {}
-                    ui_queue.post(lambda: self._on_status(summary, status, tm))
+                    ui_queue.post(lambda a=summary, b=status, c=tm: self._on_status(a, b, c))
                 except Exception as exc:
                     if not stop.is_set():
-                        ui_queue.post(lambda: self._on_lost(exc))
+                        ui_queue.post(lambda e=exc: self._on_lost(e))
                     return
                 stop.wait(POLL_SEC)
 
