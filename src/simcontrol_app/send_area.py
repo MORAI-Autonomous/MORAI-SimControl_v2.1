@@ -33,6 +33,7 @@ C_FAIL = (255, 97, 102)
 
 # Keyboard driving: value sent while the key is held (W throttle, S brake, A/D steering, 0..1).
 KEY_MAX = [("throttle", "W 가속", 0.6), ("brake", "S 제동", 1.0), ("steer", "A/D 조향", 0.5)]
+LABEL_W = 150  # label column of the send/input rows
 CS_NAMES = {0: "UNSPECIFIED", 1: "NONE", 2: "INTERNAL_AI", 3: "MANUAL", 4: "EXTERNAL_AD"}
 DEFAULT_HZ = 50
 FEEDBACK_KEYS = ["throttle", "brake", "steer_angle", "local_velocity.x", "control_source"]
@@ -118,17 +119,22 @@ class SendArea:
                             with dpg.group(horizontal=True):
                                 dpg.add_text("Control Source", color=C_MUTED)
                                 dpg.add_text("-", tag="sa_cs")
-                            with dpg.group(horizontal=True):
-                                dpg.add_text("송신", color=C_MUTED)
-                                add_switch("sa_sw_send", "주기", off_label="한 번", default=True,
-                                           callback=lambda on: self._set_send_mode("rate" if on else "once"))
-                                dpg.add_input_int(tag="sa_hz", default_value=DEFAULT_HZ, width=150, min_value=1,
-                                                  max_value=100, min_clamped=True, max_clamped=True)
-                                dpg.add_text("Hz", tag="sa_hz_unit", color=C_MUTED)
-                                dpg.add_spacer(width=24)
-                                dpg.add_text("SimControl 입력", color=C_MUTED)
-                                add_switch("sa_sw_input", "키보드", off_label="슬라이더", default=False,
-                                           callback=lambda on: self._set_input_mode("keys" if on else "slider"))
+                            with dpg.table(header_row=False, policy=dpg.mvTable_SizingFixedFit):
+                                dpg.add_table_column(width_fixed=True, init_width_or_weight=LABEL_W)
+                                dpg.add_table_column(width_stretch=True)
+                                with dpg.table_row():
+                                    dpg.add_text("송신 형태", color=C_MUTED)
+                                    with dpg.group(horizontal=True):
+                                        add_switch("sa_sw_send", "주기", off_label="한 번", default=True,
+                                                   callback=lambda on: self._set_send_mode("rate" if on else "once"))
+                                        dpg.add_input_int(tag="sa_hz", default_value=DEFAULT_HZ, width=150,
+                                                          min_value=1, max_value=100, min_clamped=True,
+                                                          max_clamped=True)
+                                        dpg.add_text("Hz", tag="sa_hz_unit", color=C_MUTED)
+                                with dpg.table_row():
+                                    dpg.add_text("SimControl 입력", color=C_MUTED)
+                                    add_switch("sa_sw_input", "키보드", off_label="슬라이더", default=False,
+                                               callback=lambda on: self._set_input_mode("keys" if on else "slider"))
                             dpg.add_text("", tag="sa_mode_help", color=C_FAINT, wrap=700)
                             with dpg.group(horizontal=True, tag="sa_key_max", show=False):
                                 dpg.add_text("키보드 최대값", color=C_MUTED)
