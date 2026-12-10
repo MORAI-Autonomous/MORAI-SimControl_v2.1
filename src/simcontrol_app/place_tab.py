@@ -61,6 +61,9 @@ class PlaceTab:
                               width=-1, callback=lambda: self._fill_models())
                 dpg.add_text("모델", color=C_MUTED)
                 dpg.add_combo([], tag="pt_model", width=-1)
+                dpg.add_text("보행자 · 장애물 · 동물은 편집 모드에서만 배치할 수 있습니다 "
+                             "(재생 중에는 차량만 추가 가능).", tag="pt_edit_only", color=C_WARN,
+                             wrap=LEFT_W - 20, show=False)
                 with dpg.group(tag="pt_vehicle_opts"):
                     dpg.add_text("Control Source (누가 운전하나)", color=C_MUTED)
                     dpg.add_combo(CONTROL_SOURCES, tag="pt_cs", default_value="INTERNAL_AI", width=-1)
@@ -159,6 +162,7 @@ class PlaceTab:
         dpg.configure_item("pt_model", items=items)
         dpg.set_value("pt_model", items[0] if items else "")
         dpg.configure_item("pt_vehicle_opts", show=tkey == "ENTITY_TYPE_VEHICLE")
+        dpg.configure_item("pt_edit_only", show=tkey != "ENTITY_TYPE_VEHICLE")
 
     def _model_name(self) -> str:
         text = dpg.get_value("pt_model") or ""
@@ -207,6 +211,9 @@ class PlaceTab:
             try:
                 mode = self._call("GetScenarioStatus").get("mode", "")
                 temporary = mode != "SCENARIO_MODE_EDIT"
+                if temporary and tkey != "ENTITY_TYPE_VEHICLE":
+                    # The simulator only adds vehicles (and mounted sensors) while playing.
+                    raise RuntimeError("EDIT_ONLY")
                 prev = ""
                 for i in range(count):
                     query = first if i == 0 else {"relative": {"entity_id": prev, "ahead_m": -gap, "lane_offset": 0}}
@@ -235,7 +242,9 @@ class PlaceTab:
             log_store.info("보내기", f"배치 {p.entity_id} ({p.model}){' · 임시' if p.temporary else ''}")
         if error:
             hint = ""
-            if "PLACEMENT_NOT_FOUND" in error:
+            if error == "EDIT_ONLY":
+                error = "보행자 · 장애물 · 동물은 편집 모드에서만 배치할 수 있습니다"
+            elif "PLACEMENT_NOT_FOUND" in error:
                 hint = " · 놓을 차로를 찾지 못했습니다. 카메라를 도로 쪽으로 옮기거나 거리를 바꿔 보세요"
             log_store.error("보내기", f"배치 실패: {error}")
             dpg.set_value("pt_status", f"{len(made)}/{wanted}개 배치 · 실패: {error}{hint}")
