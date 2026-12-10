@@ -35,6 +35,7 @@ INTERVAL_ROWS = ["평균", "최소 / 최대", "지터", "목표 이탈"]
 TEX_W, TEX_H = 960, 540
 DRAW_INTERVAL = 1.0 / 30.0
 MSG_DRAW_INTERVAL = 0.1
+NAME_COL_SHARE = 0.5
 CHANGE_HIGHLIGHT_SEC = 0.6
 WINDOW_SEC = 10.0
 CAPTURE_DIR = os.path.join(str(ROOT_DIR), "captures")
@@ -231,9 +232,9 @@ class ViewArea:
             dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225)
             with dpg.table(tag=f"view{i}_tbl", header_row=True, row_background=True, scrollY=True,
                            policy=dpg.mvTable_SizingStretchProp, height=225, show=False):
-                dpg.add_table_column(label="필드", init_width_or_weight=1.3)
-                dpg.add_table_column(label="타입", init_width_or_weight=0.5)
-                dpg.add_table_column(label="값", init_width_or_weight=1.0)
+                dpg.add_table_column(label="필드", init_width_or_weight=NAME_COL_SHARE)
+                dpg.add_table_column(label="타입", init_width_or_weight=0.18)
+                dpg.add_table_column(label="값", init_width_or_weight=1.0 - NAME_COL_SHARE - 0.18)
             with dpg.item_handler_registry(tag=f"view{i}_handlers"):
                 dpg.add_item_clicked_handler(callback=lambda s, a, u: self.select(u), user_data=i)
             dpg.bind_item_handler_registry(f"view{i}_img", f"view{i}_handlers")
@@ -389,11 +390,14 @@ class ViewArea:
             labels = [r["variable_name"] or r["name"] for r in rows]
             for n, r in enumerate(rows):
                 with dpg.table_row(parent=tbl):
-                    dpg.add_text(labels[n], color=C_MUTED)
+                    name = dpg.add_text(labels[n], color=C_MUTED, tag=view.tag(f"n{n}"))
+                    with dpg.tooltip(name):
+                        dpg.add_text(labels[n])
                     dpg.add_text(str(r.get("type", "")).lower(), color=C_FAINT)
                     dpg.add_text("-", tag=view.tag(f"f{n}"))
             view.row_names = names
             view.prev_values = {}
+            self._fit_names(view)
         now = time.monotonic()
         for n, r in enumerate(rows):
             key, val = r["variable_name"], r["value"]
@@ -407,6 +411,25 @@ class ViewArea:
         repeat = len(view.message.get("repeat_rows", []))
         view.src_size = f"{len(rows)}개"
         view.extra = f"반복 행 {repeat}" if repeat else ""
+
+    @staticmethod
+    def _fit_names(view: View) -> None:
+        """Cut long field names from the left ("…attributes.control_model") so the end stays visible;
+        the tooltip shows the whole name."""
+        width = getattr(view, "name_px", 0)
+        if width <= 0:
+            return
+        for n, full in enumerate(view.row_names):
+            tag = view.tag(f"n{n}")
+            if not dpg.does_item_exist(tag):
+                continue
+            text = full
+            if dpg.get_text_size(text)[0] > width:
+                cut = 1
+                while cut < len(full) and dpg.get_text_size("…" + full[cut:])[0] > width:
+                    cut += 1
+                text = "…" + full[cut:]
+            dpg.set_value(tag, text)
 
     def _on_bbox(self, view: View, packet: dict) -> None:
         frame = packet.get("frame")
@@ -504,6 +527,9 @@ class ViewArea:
             is_cam = self.views[slot].stream.is_camera
             dpg.configure_item(f"view{slot}_img", width=img_w, height=img_h, show=is_cam)
             dpg.configure_item(f"view{slot}_tbl", height=img_h, show=not is_cam)
+            self.views[slot].name_px = int((box_w - 40) * NAME_COL_SHARE) - 20
+            if not is_cam:
+                self._fit_names(self.views[slot])
             sel = slot == self.selected
             dpg.bind_item_theme(f"view{slot}_title", "th_selected" if sel else 0)
         dpg.configure_item("va_empty", show=not open_slots)
