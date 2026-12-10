@@ -489,7 +489,8 @@ class SimControlApp:
         dpg.configure_item("grp_connected", show=True)
         dpg.set_value("tb_conn", f"{dpg.get_value('in_host')}:{dpg.get_value('in_port')}")
         dpg.set_value("tb_scenario", f"{suite or '-'} / {scenario or '-'}")
-        dpg.set_value("tb_state", label)
+        mode = {"SCENARIO_MODE_EDIT": "편집 모드", "SCENARIO_MODE_PLAY": "재생 모드"}.get(status.get("mode", ""), "")
+        dpg.set_value("tb_state", f"{mode} · {label}" if mode else label)
         dpg.configure_item("tb_state", color=color)
         dpg.set_value("tb_time", self._time_text(tm))
 
