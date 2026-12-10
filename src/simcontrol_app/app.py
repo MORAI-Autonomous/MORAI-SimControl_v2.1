@@ -26,6 +26,7 @@ LOG_ROWS_MAX = 500
 BODY_PX = 21
 TITLE_PX = 36
 CARD_MIN_W = 340
+STACKED_CARD_H = (150, 210, 280)
 
 # MORAI dark palette.
 C_BG = (23, 22, 27)
@@ -281,11 +282,9 @@ class SimControlApp:
         card_w = int((avail - 2 * gap) / 3) if side_by_side else min(avail, 3 * CARD_MIN_W)
         dpg.configure_item("grp_steps", horizontal=side_by_side)
         for i in (1, 2, 3):
-            dpg.configure_item(f"card_{i}", width=card_w, height=320 if side_by_side else 0)
-            if not side_by_side:
-                dpg.configure_item(f"card_{i}", autosize_y=True)
-            else:
-                dpg.configure_item(f"card_{i}", autosize_y=False)
+            # Stacked cards get fixed heights sized to their content; height 0 in DearPyGui fills the window.
+            dpg.configure_item(f"card_{i}", width=card_w,
+                               height=320 if side_by_side else STACKED_CARD_H[i - 1])
         for tag in ("st_sim", "st_connect", "st_current", "st_suite"):
             dpg.configure_item(tag, wrap=card_w - 30)
 
