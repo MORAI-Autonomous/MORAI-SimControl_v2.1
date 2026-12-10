@@ -80,7 +80,8 @@ def _write_error_log(text: str) -> None:
         pass
 
 
-TB_CTRL_W = 260  # playback buttons + connection screen, kept at the right edge
+TB_CTRL_W = 150  # playback buttons, kept at the right edge
+TB_HOME_W = 56  # back-to-connection button at the left edge
 
 
 class SimLink:
@@ -283,6 +284,10 @@ class SimControlApp:
             # Status text lives in its own fixed-width box on the left so its changing length never
             # moves the playback controls, which sit in a fixed box on the right.
             with dpg.group(horizontal=True):
+                dpg.add_button(tag="tb_home", label="←", width=40, callback=self._to_start)
+                with dpg.tooltip("tb_home"):
+                    dpg.add_text("연결 화면으로")
+                dpg.add_spacer(width=8)
                 with dpg.child_window(tag="tb_info", width=600, height=40, border=False, no_scrollbar=True):
                     with dpg.group(horizontal=True):
                         dpg.add_text("●", tag="tb_dot", color=C_PASS)
@@ -297,8 +302,6 @@ class SimControlApp:
                         dpg.add_button(label="▶", width=40, callback=lambda: self._control("SCENARIO_ACTION_START"))
                         dpg.add_button(label="||", width=40, callback=self._pause_resume)
                         dpg.add_button(label="■", width=40, callback=lambda: self._control("SCENARIO_ACTION_STOP"))
-                        dpg.add_spacer(width=16)
-                        dpg.add_button(label="연결 화면", callback=self._to_start)
         with dpg.group(horizontal=True, tag="work_body"):
             with dpg.child_window(tag="nav", width=200, border=False):
                 dpg.add_text("작업 영역", color=C_FAINT)
@@ -358,7 +361,7 @@ class SimControlApp:
         drawer_h = 260 if self.drawer_open else 44
         body_h = max(120, h - 52 - drawer_h - 32)
         dpg.configure_item("nav", height=body_h)
-        dpg.configure_item("tb_info", width=max(200, dpg.get_viewport_client_width() - TB_CTRL_W - 40))
+        dpg.configure_item("tb_info", width=max(200, dpg.get_viewport_client_width() - TB_CTRL_W - TB_HOME_W - 40))
         dpg.configure_item("area_host", height=body_h)
         self.view_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         self.send_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
