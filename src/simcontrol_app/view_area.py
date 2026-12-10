@@ -21,6 +21,7 @@ from receivers.camera_h264_receiver import CameraH264Receiver
 from receivers.camera_receiver import CameraReceiver
 from receivers.camera_sensor_receiver import CameraSensorReceiver, draw_bbox_overlays
 from simcontrol_app import log_store
+from simcontrol_app.message_receiver import MessageReceiver
 from utils import ui_queue
 from utils.project_paths import ROOT_DIR
 from utils.template_paths import resolve_template_path
@@ -33,6 +34,8 @@ INFO_ROWS = ["템플릿", "해상도", "수신 주기", "목표 주기", "포트
 INTERVAL_ROWS = ["평균", "최소 / 최대", "지터", "목표 이탈"]
 TEX_W, TEX_H = 960, 540
 DRAW_INTERVAL = 1.0 / 30.0
+MSG_DRAW_INTERVAL = 0.1
+CHANGE_HIGHLIGHT_SEC = 0.6
 WINDOW_SEC = 10.0
 CAPTURE_DIR = os.path.join(str(ROOT_DIR), "captures")
 
@@ -48,6 +51,7 @@ C_PASS = (52, 209, 127)
 C_WARN = (255, 191, 77)
 C_FAIL = (255, 97, 102)
 C_ACCENT = (52, 123, 255)
+C_ACCENT_TEXT = (168, 197, 255)
 
 
 def stream_kind(template: str) -> str:
@@ -81,8 +85,17 @@ class Stream:
         return self.template if self.template.endswith(".tmpl") else self.template + ".tmpl"
 
     @property
-    def supported(self) -> bool:
+    def is_camera(self) -> bool:
         return self.tmpl in CAMERA_TEMPLATES
+
+    @property
+    def tmpl_path(self) -> Optional[str]:
+        return resolve_template_path(self.tmpl)
+
+    @property
+    def supported(self) -> bool:
+        # Messages need a .tmpl file in templates/ to decode them.
+        return self.is_camera or (self.kind == "메시지" and self.tmpl_path is not None)
 
 
 @dataclass
@@ -98,6 +111,12 @@ class View:
     extra: str = ""
     frozen: bool = False
     frames: int = 0
+    message: Optional[Dict[str, Any]] = None
+    prev_values: Dict[str, Any] = field(default_factory=dict)
+    changed_at: Dict[str, float] = field(default_factory=dict)
+    row_names: List[str] = field(default_factory=list)
+    msg_bytes: int = 0
+    bad: int = 0
 
     def tag(self, suffix: str) -> str:
         return f"view{self.index}_{suffix}"
@@ -184,7 +203,7 @@ class ViewArea:
                         dpg.add_spacer(height=4)
                         dpg.add_button(tag="va_btn_freeze_one", label="프레임 정지", width=-1,
                                        callback=self._toggle_freeze_selected)
-                        dpg.add_button(label="프레임 저장 (PNG)", width=-1, callback=self._save_selected)
+                        dpg.add_button(tag="va_btn_save", label="프레임 저장 (PNG)", width=-1, callback=self._save_selected)
                         dpg.add_button(label="뷰 닫기", width=-1, callback=lambda: self.close_view(self.selected))
         # The inspector is a property panel on the far right, full height of the area.
         dpg.move_item("va_inspect", parent="va_outer")
@@ -197,7 +216,7 @@ class ViewArea:
             dpg.add_table_column(init_width_or_weight=1.4)
             for n, key in enumerate(keys):
                 with dpg.table_row():
-                    dpg.add_text(key, color=C_FAINT)
+                    dpg.add_text(key, color=C_FAINT, tag=f"{prefix}k{n}")
                     dpg.add_text("-", tag=f"{prefix}{n}")
 
     def _build_view_frame(self, i: int) -> None:
@@ -208,6 +227,11 @@ class ViewArea:
                 dpg.add_text("-", tag=f"view{i}_rate", color=C_MUTED)
                 dpg.add_button(label="x", width=30, callback=lambda s, a, u: self.close_view(u), user_data=i)
             dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225)
+            with dpg.table(tag=f"view{i}_tbl", header_row=True, row_background=True, scrollY=True,
+                           policy=dpg.mvTable_SizingStretchProp, height=225, show=False):
+                dpg.add_table_column(label="필드", init_width_or_weight=1.2)
+                dpg.add_table_column(label="값", init_width_or_weight=1.0)
+                dpg.add_table_column(label="타입", init_width_or_weight=0.5)
             with dpg.item_handler_registry(tag=f"view{i}_handlers"):
                 dpg.add_item_clicked_handler(callback=lambda s, a, u: self.select(u), user_data=i)
             dpg.bind_item_handler_registry(f"view{i}_img", f"view{i}_handlers")
@@ -285,8 +309,9 @@ class ViewArea:
             return
         self.views[slot] = view
         dpg.configure_item(view.tag("title"), label=f"{stream.name}")
+        dpg.delete_item(view.tag("tbl"), children_only=True, slot=1)
         dpg.set_value(view.tag("rate"), "대기")
-        log_store.info("보기", f"{stream.name} 수신 시작 · UDP {stream.port} · {CAMERA_TEMPLATES[stream.tmpl]}")
+        log_store.info("보기", f"{stream.name} 수신 시작 · UDP {stream.port} · {CAMERA_TEMPLATES.get(stream.tmpl, stream.template)}")
         if self.selected is None:
             self.selected = slot
         if self.layout == "1":
@@ -297,6 +322,8 @@ class ViewArea:
 
     def _make_receiver(self, view: View) -> Any:
         st = view.stream
+        if not st.is_camera:
+            return MessageReceiver(st.port, st.tmpl_path, lambda m, n, v=view: self._on_message(v, m, n))
         if st.tmpl == TPL_RGB:
             return CameraReceiver(ip="0.0.0.0", port=st.port, show=False,
                                   on_frame=lambda f, v=view: self._on_frame(v, f, ""))
@@ -332,6 +359,51 @@ class ViewArea:
             self._apply_views()
 
     # ---- frames (receiver threads) -----------------------------------------
+
+    def _on_message(self, view: View, message: Optional[Dict[str, Any]], size: int) -> None:
+        now = time.monotonic()
+        with view.lock:
+            view.arrivals.append(now)
+            view.frames += 1
+            view.msg_bytes = size
+            if message is None:
+                view.bad += 1
+                return
+            if not view.frozen:
+                view.message = message
+        if view.frozen or now - view.last_draw < MSG_DRAW_INTERVAL:
+            return
+        view.last_draw = now
+        ui_queue.post(lambda v=view: self._show_message(v))
+
+    def _show_message(self, view: View) -> None:
+        if self.views[view.index] is not view or view.message is None:
+            return
+        rows = view.message.get("field_list", [])
+        names = [r["variable_name"] for r in rows]
+        tbl = view.tag("tbl")
+        if names != view.row_names:
+            dpg.delete_item(tbl, children_only=True, slot=1)
+            for n, r in enumerate(rows):
+                with dpg.table_row(parent=tbl):
+                    dpg.add_text(r["name"], color=C_MUTED)
+                    dpg.add_text("-", tag=view.tag(f"f{n}"))
+                    dpg.add_text(str(r.get("type", "")), color=C_FAINT)
+            view.row_names = names
+            view.prev_values = {}
+        now = time.monotonic()
+        for n, r in enumerate(rows):
+            key, val = r["variable_name"], r["value"]
+            if key in view.prev_values and view.prev_values[key] != val:
+                view.changed_at[key] = now
+            view.prev_values[key] = val
+            text = f"{val:.4f}" if isinstance(val, float) else str(val)
+            recent = now - view.changed_at.get(key, -10.0) < CHANGE_HIGHLIGHT_SEC
+            dpg.set_value(view.tag(f"f{n}"), text)
+            dpg.configure_item(view.tag(f"f{n}"), color=C_ACCENT_TEXT if recent else C_TEXT)
+        repeat = len(view.message.get("repeat_rows", []))
+        view.src_size = f"{len(rows)}개"
+        view.extra = f"반복 행 {repeat}" if repeat else ""
 
     def _on_bbox(self, view: View, packet: dict) -> None:
         frame = packet.get("frame")
@@ -425,7 +497,9 @@ class ViewArea:
             row = pos // cols
             dpg.move_item(f"view{slot}_box", parent=f"va_row{row}")
             dpg.configure_item(f"view{slot}_box", show=True, width=box_w, height=box_h)
-            dpg.configure_item(f"view{slot}_img", width=img_w, height=img_h)
+            is_cam = self.views[slot].stream.is_camera
+            dpg.configure_item(f"view{slot}_img", width=img_w, height=img_h, show=is_cam)
+            dpg.configure_item(f"view{slot}_tbl", height=img_h, show=not is_cam)
             sel = slot == self.selected
             dpg.bind_item_theme(f"view{slot}_title", "th_selected" if sel else 0)
         dpg.configure_item("va_empty", show=not open_slots)
@@ -462,8 +536,19 @@ class ViewArea:
         target = f"{st.hz} Hz" if st.hz else "-"
         rate = f"{stats['rate']:.1f} Hz" if "rate" in stats else "-"
         age = stats.get("age", stats.get("stale"))
-        info = [CAMERA_TEMPLATES.get(st.tmpl, st.template), view.src_size, rate, target, f"UDP {st.port}",
-                f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", view.extra or "-"]
+        if st.is_camera:
+            labels = INFO_ROWS
+            info = [CAMERA_TEMPLATES.get(st.tmpl, st.template), view.src_size, rate, target, f"UDP {st.port}",
+                    f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", view.extra or "-"]
+        else:
+            labels = ["템플릿", "필드", "수신 주기", "목표 주기", "포트", "받은 메시지", "마지막 수신", "메시지 크기"]
+            size = f"{view.msg_bytes} B" + (f" · 해석 실패 {view.bad}" if view.bad else "")
+            if view.extra:
+                size += f" · {view.extra}"
+            info = [st.template, view.src_size, rate, target, f"UDP {st.port}",
+                    f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", size]
+        for n, k in enumerate(labels):
+            dpg.set_value(f"va_infok{n}", k)
         for n, v in enumerate(info):
             dpg.set_value(f"va_info{n}", v)
         if "avg" in stats:
@@ -477,7 +562,8 @@ class ViewArea:
         for n, v in enumerate(vals):
             dpg.set_value(f"va_int{n}", v)
         dpg.configure_item("va_int3", color=C_WARN if color == C_WARN else (C_PASS if vals[3] == "없음" else C_TEXT))
-        dpg.configure_item("va_btn_freeze_one", label="재개" if view.frozen else "프레임 정지")
+        dpg.configure_item("va_btn_freeze_one", label="재개" if view.frozen else "정지")
+        dpg.configure_item("va_btn_save", label="프레임 저장 (PNG)" if st.is_camera else "현재 값 저장 (CSV)")
 
     # ---- actions ------------------------------------------------------------
 
@@ -497,11 +583,26 @@ class ViewArea:
         if self.selected is None or self.views[self.selected] is None:
             return
         view = self.views[self.selected]
+        os.makedirs(CAPTURE_DIR, exist_ok=True)
+        if not view.stream.is_camera:
+            self._save_message(view)
+            return
         if view.last_frame is None:
             log_store.warn("보기", "저장할 프레임이 아직 없습니다")
             return
-        os.makedirs(CAPTURE_DIR, exist_ok=True)
         name = f"{time.strftime('%Y%m%d_%H%M%S')}_{view.stream.name.replace(' ', '_')}.png"
         path = os.path.join(CAPTURE_DIR, name)
         cv2.imwrite(path, view.last_frame)
         log_store.info("보기", f"프레임 저장: {path}")
+
+    def _save_message(self, view: View) -> None:
+        if view.message is None:
+            log_store.warn("보기", "저장할 메시지가 아직 없습니다")
+            return
+        rows = view.message.get("field_list", [])
+        name = f"{time.strftime('%Y%m%d_%H%M%S')}_{view.stream.name.replace(' ', '_')}.csv"
+        path = os.path.join(CAPTURE_DIR, name)
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(",".join(r["variable_name"] for r in rows) + "\n")
+            f.write(",".join(str(r["value"]) for r in rows) + "\n")
+        log_store.info("보기", f"메시지 저장: {path}")
