@@ -144,11 +144,18 @@ class SendArea:
                                                         step=0.1, format="%.2f", min_value=0.0, max_value=1.0,
                                                         min_clamped=True, max_clamped=True)
                             dpg.add_group(tag="sa_fields")
-                            with dpg.group(horizontal=True):
-                                dpg.add_button(tag="sa_btn_send", label="▶ 시작", width=200, callback=self._on_send)
-                                dpg.bind_item_theme("sa_btn_send", "th_primary")
-                                dpg.add_button(label="값 0 으로", callback=self._zero_values)
-                                dpg.add_text("대기", tag="sa_send_info", color=C_MUTED)
+                            with dpg.table(header_row=False, policy=dpg.mvTable_SizingFixedFit):
+                                dpg.add_table_column(width_stretch=True)
+                                dpg.add_table_column(width_fixed=True)
+                                with dpg.table_row():
+                                    with dpg.group(horizontal=True):
+                                        dpg.add_button(tag="sa_btn_send", label="▶ 시작", width=200,
+                                                       callback=self._on_send)
+                                        dpg.bind_item_theme("sa_btn_send", "th_primary")
+                                        dpg.add_text("대기", tag="sa_send_info", color=C_MUTED)
+                                    # Right end, away from start/stop, so it is not hit by mistake.
+                                    dpg.add_button(label="값 0 으로 초기화", callback=self._zero_values)
+                            dpg.add_spacer(height=4, tag="sa_form_end")
                     with dpg.child_window(tag="sa_fb_card", height=-1, border=True, show=False):
                         with dpg.group(horizontal=True):
                             dpg.add_text("반영 확인", color=C_TEXT)
@@ -484,8 +491,11 @@ class SendArea:
         # so the send buttons are never pushed out of sight.
         if not dpg.is_item_shown("sa_form_body"):
             return
-        bottom = max((dpg.get_item_pos(c)[1] + dpg.get_item_rect_size(c)[1]
-                      for c in dpg.get_item_children("sa_form_body", 1) if dpg.is_item_shown(c)), default=0)
+        bottom = 0
+        for c in dpg.get_item_children("sa_form_body", 1):
+            state = dpg.get_item_state(c)
+            if dpg.is_item_shown(c) and "pos" in state and "rect_size" in state:
+                bottom = max(bottom, state["pos"][1] + state["rect_size"][1])
         want = int(bottom + 16) if bottom else 330  # child positions are relative to the card
         if abs(want - dpg.get_item_height("sa_form_card")) > 2:
             dpg.configure_item("sa_form_card", height=max(120, want))
