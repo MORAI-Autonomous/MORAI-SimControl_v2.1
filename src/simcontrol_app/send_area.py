@@ -107,32 +107,33 @@ class SendArea:
                 with dpg.child_window(tag="sa_right", border=False):
                     with dpg.child_window(tag="sa_form_card", height=330, border=True):
                         with dpg.group(horizontal=True):
-                            dpg.add_text("받는 쪽을 고르세요", tag="sa_tgt_name", color=C_TEXT)
+                            dpg.add_text("왼쪽에서 받는 쪽을 고르세요", tag="sa_tgt_name", color=C_TEXT)
                             dpg.add_text("", tag="sa_tgt_addr", color=C_FAINT)
-                        with dpg.group(horizontal=True):
-                            dpg.add_text("Control Source", color=C_MUTED)
-                            dpg.add_text("-", tag="sa_cs")
-                            dpg.add_button(tag="sa_cs_fix", label="EXTERNAL_AD 로 바꾸기", show=False,
-                                           callback=self._fix_control_source)
-                        with dpg.group(horizontal=True):
-                            dpg.add_text("송신", color=C_MUTED)
-                            add_switch("sa_sw_send", "주기", off_label="한 번", default=True,
-                                       callback=lambda on: self._set_send_mode("rate" if on else "once"))
-                            dpg.add_input_int(tag="sa_hz", default_value=DEFAULT_HZ, width=150, min_value=1,
-                                              max_value=100, min_clamped=True, max_clamped=True)
-                            dpg.add_text("Hz", tag="sa_hz_unit", color=C_MUTED)
-                            dpg.add_spacer(width=24)
-                            dpg.add_text("입력", color=C_MUTED)
-                            add_switch("sa_sw_input", "키보드", off_label="슬라이더", default=False,
-                                       callback=lambda on: self._set_input_mode("keys" if on else "slider"))
-                        dpg.add_text("", tag="sa_mode_help", color=C_FAINT, wrap=700)
-                        dpg.add_group(tag="sa_fields")
-                        with dpg.group(horizontal=True):
-                            dpg.add_button(tag="sa_btn_send", label="▶ 시작", width=200, callback=self._on_send)
-                            dpg.bind_item_theme("sa_btn_send", "th_primary")
-                            dpg.add_button(label="값 0 으로", callback=self._zero_values)
-                            dpg.add_text("대기", tag="sa_send_info", color=C_MUTED)
-                    with dpg.child_window(tag="sa_fb_card", height=-1, border=True):
+                        with dpg.group(tag="sa_form_body", show=False):
+                            with dpg.group(horizontal=True):
+                                dpg.add_text("Control Source", color=C_MUTED)
+                                dpg.add_text("-", tag="sa_cs")
+                                dpg.add_button(tag="sa_cs_fix", label="EXTERNAL_AD 로 바꾸기", show=False,
+                                               callback=self._fix_control_source)
+                            with dpg.group(horizontal=True):
+                                dpg.add_text("송신", color=C_MUTED)
+                                add_switch("sa_sw_send", "주기", off_label="한 번", default=True,
+                                           callback=lambda on: self._set_send_mode("rate" if on else "once"))
+                                dpg.add_input_int(tag="sa_hz", default_value=DEFAULT_HZ, width=150, min_value=1,
+                                                  max_value=100, min_clamped=True, max_clamped=True)
+                                dpg.add_text("Hz", tag="sa_hz_unit", color=C_MUTED)
+                                dpg.add_spacer(width=24)
+                                dpg.add_text("입력", color=C_MUTED)
+                                add_switch("sa_sw_input", "키보드", off_label="슬라이더", default=False,
+                                           callback=lambda on: self._set_input_mode("keys" if on else "slider"))
+                            dpg.add_text("", tag="sa_mode_help", color=C_FAINT, wrap=700)
+                            dpg.add_group(tag="sa_fields")
+                            with dpg.group(horizontal=True):
+                                dpg.add_button(tag="sa_btn_send", label="▶ 시작", width=200, callback=self._on_send)
+                                dpg.bind_item_theme("sa_btn_send", "th_primary")
+                                dpg.add_button(label="값 0 으로", callback=self._zero_values)
+                                dpg.add_text("대기", tag="sa_send_info", color=C_MUTED)
+                    with dpg.child_window(tag="sa_fb_card", height=-1, border=True, show=False):
                         with dpg.group(horizontal=True):
                             dpg.add_text("반영 확인", color=C_TEXT)
                             dpg.add_text("", tag="sa_fb_src", color=C_FAINT)
@@ -203,6 +204,8 @@ class SendArea:
     def select(self, index: int) -> None:
         self.stop_sending()
         self.target = self.targets[index]
+        dpg.configure_item("sa_form_body", show=True)
+        dpg.configure_item("sa_fb_card", show=True)
         for i in range(len(self.targets)):
             dpg.bind_item_theme(f"sa_tgt_{i}", "th_selected" if i == index else 0)
         self.parser = TemplateParser(self.target.tmpl_path)
