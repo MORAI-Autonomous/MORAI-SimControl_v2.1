@@ -22,6 +22,7 @@ from utils import ui_queue
 from simcontrol_app import log_store
 from simcontrol_app.view_area import ViewArea
 from simcontrol_app.send_area import SendArea
+from simcontrol_app.widgets import add_switch
 
 TITLE = "MORAI SimControl"
 DEFAULT_HOST = "127.0.0.1"
@@ -218,8 +219,9 @@ class SimControlApp:
                 dpg.add_theme_color(dpg.mvThemeCol_Text, (255, 210, 210))
         with dpg.theme(tag="th_selected"):
             with dpg.theme_component(dpg.mvButton):
-                dpg.add_theme_color(dpg.mvThemeCol_Button, (38, 56, 92))
-                dpg.add_theme_color(dpg.mvThemeCol_Text, (168, 197, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_Button, C_ACCENT)
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (80, 145, 255))
+                dpg.add_theme_color(dpg.mvThemeCol_Text, (255, 255, 255))
 
     def _build_start(self) -> None:
         card_w, card_h = 460, 320
@@ -314,8 +316,8 @@ class SimControlApp:
                 dpg.add_combo(("ALL", "INFO", "WARN", "ERROR"), default_value="ALL", width=90,
                               callback=lambda s, a: self._set_log_filter(level=a))
                 dpg.add_input_text(hint="검색", width=220, callback=lambda s, a: self._set_log_filter(text=a))
-                dpg.add_checkbox(label="자동 스크롤", default_value=True,
-                                 callback=lambda s, a: setattr(self, "log_follow", a))
+                add_switch("sw_log_follow", "자동 스크롤", default=True,
+                           callback=lambda on: setattr(self, "log_follow", on))
                 dpg.add_button(label="지우기", callback=self._clear_log)
             with dpg.table(tag="log_table", header_row=True, scrollY=True, row_background=True,
                            borders_innerH=False, policy=dpg.mvTable_SizingFixedFit, height=-1):
