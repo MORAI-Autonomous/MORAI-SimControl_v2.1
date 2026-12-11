@@ -22,6 +22,7 @@ from receivers.camera_receiver import CameraReceiver
 from receivers.camera_sensor_receiver import CameraSensorReceiver, draw_bbox_overlays
 from simcontrol_app import log_store
 from simcontrol_app.message_receiver import MessageReceiver
+from simcontrol_app import sensor_views
 from utils import ui_queue
 from utils.project_paths import ROOT_DIR
 from utils.template_paths import resolve_template_path
@@ -96,7 +97,7 @@ class Stream:
     @property
     def supported(self) -> bool:
         # Messages need a .tmpl file in templates/ to decode them.
-        return self.is_camera or (self.kind == "메시지" and self.tmpl_path is not None)
+        return self.is_camera or self.tmpl in sensor_views.SENSOR_TEMPLATES or (self.kind == "메시지" and self.tmpl_path is not None)
 
 
 @dataclass
@@ -314,7 +315,7 @@ class ViewArea:
         dpg.configure_item(view.tag("title"), label=f"{stream.name}")
         dpg.delete_item(view.tag("tbl"), children_only=True, slot=1)
         dpg.set_value(view.tag("rate"), "대기")
-        log_store.info("보기", f"{stream.name} 수신 시작 · UDP {stream.port} · {CAMERA_TEMPLATES.get(stream.tmpl, stream.template)}")
+        log_store.info("보기", f"{stream.name} 수신 시작 · UDP {stream.port} · {CAMERA_TEMPLATES.get(stream.tmpl) or sensor_views.SENSOR_TEMPLATES.get(stream.tmpl, stream.template)}")
         if self.selected is None:
             self.selected = slot
         if self.layout == "1":
@@ -325,6 +326,11 @@ class ViewArea:
 
     def _make_receiver(self, view: View) -> Any:
         st = view.stream
+        on_img = lambda img, extra, v=view: self._on_frame(v, img, extra)
+        if st.tmpl == sensor_views.TPL_LIDAR:
+            return sensor_views.LidarStream(st.port, st.tmpl_path, on_img)
+        if st.tmpl in (sensor_views.TPL_RADAR_OBJECTS, sensor_views.TPL_RADAR_DETECTIONS):
+            return sensor_views.RadarStream(st.port, st.tmpl_path, st.tmpl == sensor_views.TPL_RADAR_DETECTIONS, on_img)
         if not st.is_camera:
             return MessageReceiver(st.port, st.tmpl_path, lambda m, n, v=view: self._on_message(v, m, n))
         if st.tmpl == TPL_RGB:
