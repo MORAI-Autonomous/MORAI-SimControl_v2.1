@@ -9,7 +9,9 @@ def build_object_view(parsed: Dict[str, Any]) -> Dict[str, Any]:
     for row in parsed.get("repeat_rows", []):
         fields = row.get("fields", {})
         objects.append({
-            "object_id": _as_int(fields.get("object_id")),
+            # object_id is a 16-byte id sent as hex text (older templates: an integer)
+            "object_id": str(fields.get("object_id", ""))[:8],
+            "semantic_class_id": _as_int(fields.get("semantic_class_id")),
             "classification_color_hash_rgba": _as_int(
                 fields.get("classification_color_hash_rgba")
             ),
@@ -90,7 +92,7 @@ def format_object_list(objects: List[Dict[str, Any]]) -> str:
     lines = [f"({len(objects)} objects)"]
     for item in objects:
         lines.append(
-            "ID {object_id:>4}  class=0x{classification_color_hash_rgba:08X}  "
+            "ID {object_id:>8}  class={semantic_class_id:>3}  "
             "pos=({center_x_meters:8.2f}, {center_y_meters:8.2f}, "
             "{center_z_meters:7.2f}) m  vel=({velocity_x_meters_per_second:7.2f}, "
             "{velocity_y_meters_per_second:7.2f}, "

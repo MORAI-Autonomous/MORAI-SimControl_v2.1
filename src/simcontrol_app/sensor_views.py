@@ -154,7 +154,11 @@ class RadarStream:
             view = build_object_view(parsed)
             for o in view["objects"]:
                 h = o["classification_color_hash_rgba"]
-                color = ((h >> 8) & 255, (h >> 16) & 255, (h >> 24) & 255) if h else (80, 220, 245)
+                if h:
+                    color = ((h >> 8) & 255, (h >> 16) & 255, (h >> 24) & 255)
+                else:
+                    palette = [(80, 220, 245), (90, 200, 120), (240, 160, 80), (200, 120, 240), (120, 160, 255)]
+                    color = palette[o.get("semantic_class_id", 0) % len(palette)]
                 p = self._to_px(o["center_x_meters"], o["center_y_meters"])
                 cv2.rectangle(img, (p[0] - 5, p[1] - 8), (p[0] + 5, p[1] + 8), color, 2)
                 cv2.putText(img, str(o["object_id"]), (p[0] + 8, p[1] + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.4,
