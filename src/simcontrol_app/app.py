@@ -8,6 +8,7 @@ All simulator calls run on worker threads; results come back through utils.ui_qu
 """
 
 import os
+import socket
 import sys
 import traceback
 from pathlib import Path
@@ -123,6 +124,7 @@ def _start_watchdog(app: "SimControlApp") -> None:
 
 
 STALL_SEC = 5.0
+SLOW_POLLS_MAX = 6  # polls timing out in a row (5 s each) before the simulator counts as gone
 
 
 class SimLink:
@@ -496,6 +498,7 @@ class SimControlApp:
         stop = self._poll_stop
 
         def loop() -> None:
+            slow = 0  # polls in a row the simulator did not answer in time
             while not stop.is_set():
                 try:
                     summary = self.link.call("GetSimulatorSummary")
@@ -505,6 +508,21 @@ class SimControlApp:
                     except Exception:
                         tm = {}
                     ui_queue.post(lambda a=summary, b=status, c=tm: self._on_status(a, b, c))
+                    if slow:
+                        ui_queue.post(lambda n=slow: log_store.info("연결", f"시뮬레이터 응답 다시 받음 ({n}회 지연 후)"))
+                    slow = 0
+                except proto_client.ProtoCallError:
+                    pass  # it answered (with an error, e.g. busy): still there
+                except socket.timeout as exc:
+                    # Busy for a while (saving a suite, loading a map): keep the connection, give up only after
+                    # SLOW_POLLS_MAX polls in a row.
+                    slow += 1
+                    if slow == 1:
+                        ui_queue.post(lambda: log_store.warn("연결", "시뮬레이터가 바빠 응답이 늦습니다 (기다리는 중)"))
+                    if slow >= SLOW_POLLS_MAX:
+                        if not stop.is_set():
+                            ui_queue.post(lambda e=exc: self._on_lost(e))
+                        return
                 except Exception as exc:
                     if not stop.is_set():
                         ui_queue.post(lambda e=exc: self._on_lost(e))
