@@ -44,8 +44,9 @@ def build_object_view(parsed: Dict[str, Any]) -> Dict[str, Any]:
         "nanos": _as_int(fields.get("nanos")),
         "reported_count": _as_int(fields.get("object_count")),
         "objects": objects,
-        "plot_x": [item["center_x_meters"] for item in objects],
-        "plot_y": [item["center_y_meters"] for item in objects],
+        # Top view axes as for detections: x lateral (center_y), y forward (center_x)
+        "plot_x": [item["center_y_meters"] for item in objects],
+        "plot_y": [item["center_x_meters"] for item in objects],
     }
 
 
@@ -68,6 +69,7 @@ def build_detection_view(parsed: Dict[str, Any]) -> Dict[str, Any]:
             "radar_cross_section_square_meters": _as_float(
                 fields.get("radar_cross_section_square_meters")
             ),
+            "return_intensity_decibels": _as_float(fields.get("return_intensity_decibels")),
             "lateral_meters": horizontal_range * math.sin(azimuth_radians),
             "forward_meters": horizontal_range * math.cos(azimuth_radians),
             "height_meters": range_meters * math.sin(elevation_radians),

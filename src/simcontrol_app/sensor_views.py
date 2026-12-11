@@ -8,10 +8,11 @@ like a camera frame (same views, inspector, freeze and save).
 """
 from __future__ import annotations
 
+import math
 import socket
 import threading
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, List, Optional
 
 import cv2
 import numpy as np
@@ -34,6 +35,7 @@ _lidar_render_lock = threading.Lock()  # the LiDAR renderer draws into module bu
 
 
 class LidarStream:
+    is_3d = True
     """Left drag orbits, right drag pans, the wheel zooms, a double click goes back home (view_area)."""
     RENDER_HZ = 30.0
     HOME = camera3d.OrbitCamera(distance=28.0, yaw_deg=180.0, pitch_deg=55.0)
@@ -93,20 +95,44 @@ class LidarStream:
             self._on_frame(bgr, extra)
 
 
-class RadarStream:
-    W, H = 720, 720
+RANGE_STEPS = (25.0, 50.0, 100.0, 200.0, 300.0, 500.0)
+RANGE_CHOICES = ["자동", "50 m", "100 m", "200 m", "300 m"]
 
-    def __init__(self, port: int, tmpl_path: str, detections: bool, on_frame: FrameFn,
-                 range_m: float = 100.0) -> None:
+
+def doppler_bgr(v: float) -> tuple:
+    if v > 0.3:
+        return (80, 120, 255)   # away: red
+    if v < -0.3:
+        return (255, 180, 80)   # approaching: blue
+    return (80, 220, 245)       # about stationary: yellow
+
+
+class RadarStream:
+    """Top view (forward up, left on the left, range rings) or, for detections, a 3D view like LiDAR.
+    Keeps the latest parsed view for the inspector list."""
+    W, H = 720, 720
+    HOME = camera3d.OrbitCamera(distance=60.0, yaw_deg=180.0, pitch_deg=35.0)
+
+    def __init__(self, port: int, tmpl_path: str, detections: bool, on_frame: FrameFn) -> None:
         self._on_frame = on_frame
-        self._detections = detections
-        self.range_m = range_m
+        self.detections = detections
+        self.range_choice = "자동"
+        self.range_m = 100.0
+        self._smaller_since = 0.0
+        self.mode = "위"            # "위" or "3D" (detections only)
+        self.camera = self.HOME
+        self.view: Optional[dict] = None
         self._parser = TemplateParser(tmpl_path)
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._sock.bind(("0.0.0.0", port))
         self._thread = UDPThread(self._sock, self._parser.parse, self._on_data, lambda: None)
         self._last = 0.0
+        self._draw_lock = threading.Lock()
+
+    @property
+    def is_3d(self) -> bool:
+        return self.detections and self.mode == "3D"
 
     def start(self) -> None:
         self._thread.start()
@@ -118,6 +144,58 @@ class RadarStream:
         except OSError:
             pass
 
+    def redraw(self) -> None:
+        if self.view is not None:
+            threading.Thread(target=self._draw, daemon=True).start()
+
+    def reset_camera(self) -> None:
+        self.camera = self.HOME
+        self.redraw()
+
+    # ---- data -------------------------------------------------------------------------------
+
+    def _points(self, view: dict) -> List[tuple]:
+        """(forward, left, height, doppler or None) per item."""
+        if self.detections:
+            return [(d["forward_meters"], d["lateral_meters"], d["height_meters"],
+                     d["doppler_velocity_meters_per_second"]) for d in view["detections"]]
+        return [(o["center_x_meters"], o["center_y_meters"], o["center_z_meters"], None) for o in view["objects"]]
+
+    def _update_range(self, pts: List[tuple]) -> None:
+        if self.range_choice != "자동":
+            self.range_m = float(self.range_choice.split()[0])
+            return
+        far = max([abs(p[0]) for p in pts] + [abs(p[1]) for p in pts] + [0.0])
+        need = next((r for r in RANGE_STEPS if r >= far * 1.05), RANGE_STEPS[-1])
+        now = time.monotonic()
+        if need >= self.range_m:
+            self.range_m, self._smaller_since = need, 0.0
+        elif not self._smaller_since:
+            self._smaller_since = now
+        elif now - self._smaller_since > 3.0:  # shrink only after it stays smaller for a while
+            self.range_m, self._smaller_since = need, 0.0
+
+    def _on_data(self, parsed: Any) -> None:
+        now = time.monotonic()
+        if now - self._last < 0.05:
+            return
+        self._last = now
+        self.view = build_detection_view(parsed) if self.detections else build_object_view(parsed)
+        self._update_range(self._points(self.view))
+        self._draw()
+
+    # ---- drawing ----------------------------------------------------------------------------
+
+    def _draw(self) -> None:
+        view = self.view
+        if view is None:
+            return
+        with self._draw_lock:
+            pts = self._points(view)
+            img = self._draw_3d(pts) if self.is_3d else self._draw_top(view, pts)
+        n = len(pts)
+        self._on_frame(img, f"{'검출' if self.detections else '객체'} {n} · 범위 {self.range_m:.0f} m")
+
     def _to_px(self, forward: float, left: float) -> tuple:
         scale = (self.H * 0.9) / self.range_m
         return int(self.W / 2 - left * scale), int(self.H * 0.95 - forward * scale)
@@ -126,9 +204,9 @@ class RadarStream:
         img = np.full((self.H, self.W, 3), 24, dtype=np.uint8)
         origin = self._to_px(0.0, 0.0)
         scale = (self.H * 0.9) / self.range_m
-        step = 25.0 if self.range_m > 60 else 10.0
+        step = self.range_m / 4
         r = step
-        while r <= self.range_m:
+        while r <= self.range_m + 1e-6:
             cv2.circle(img, origin, int(r * scale), (55, 60, 70), 1, cv2.LINE_AA)
             cv2.putText(img, f"{r:.0f} m", (origin[0] + 4, origin[1] - int(r * scale) + 14),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.4, (110, 115, 125), 1, cv2.LINE_AA)
@@ -137,31 +215,52 @@ class RadarStream:
         cv2.drawMarker(img, origin, (230, 230, 230), cv2.MARKER_TRIANGLE_UP, 14, 2)
         return img
 
-    def _on_data(self, parsed: Any) -> None:
-        now = time.monotonic()
-        if now - self._last < 0.05:
-            return
-        self._last = now
+    def _draw_top(self, view: dict, pts: List[tuple]) -> np.ndarray:
         img = self._background()
-        if self._detections:
-            view = build_detection_view(parsed)
-            for d in view["detections"]:
-                v = d["doppler_velocity_meters_per_second"]
-                color = (80, 120, 255) if v < -0.3 else ((255, 180, 80) if v > 0.3 else (80, 220, 245))
-                cv2.circle(img, self._to_px(d["forward_meters"], d["lateral_meters"]), 3, color, -1, cv2.LINE_AA)
-            extra = f"검출 {len(view['detections'])}"
+        if self.detections:
+            for f, l, _h, v in pts:
+                cv2.circle(img, self._to_px(f, l), 3, doppler_bgr(v), -1, cv2.LINE_AA)
         else:
-            view = build_object_view(parsed)
+            palette = [(80, 220, 245), (90, 200, 120), (240, 160, 80), (200, 120, 240), (120, 160, 255)]
             for o in view["objects"]:
                 h = o["classification_color_hash_rgba"]
-                if h:
-                    color = ((h >> 8) & 255, (h >> 16) & 255, (h >> 24) & 255)
-                else:
-                    palette = [(80, 220, 245), (90, 200, 120), (240, 160, 80), (200, 120, 240), (120, 160, 255)]
-                    color = palette[o.get("semantic_class_id", 0) % len(palette)]
+                color = ((h >> 8) & 255, (h >> 16) & 255, (h >> 24) & 255) if h else \
+                    palette[o.get("semantic_class_id", 0) % len(palette)]
                 p = self._to_px(o["center_x_meters"], o["center_y_meters"])
                 cv2.rectangle(img, (p[0] - 5, p[1] - 8), (p[0] + 5, p[1] + 8), color, 2)
                 cv2.putText(img, str(o["object_id"]), (p[0] + 8, p[1] + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.4,
                             (220, 220, 220), 1, cv2.LINE_AA)
-            extra = f"객체 {len(view['objects'])}"
-        self._on_frame(img, extra)
+        return img
+
+    def _draw_3d(self, pts: List[tuple]) -> np.ndarray:
+        from panels import lidar_panel
+        img = lidar_panel.build_background(self.camera, self.range_m)
+        if pts:
+            xyz = np.array([(f, l, h) for f, l, h, _v in pts], dtype=np.float32)
+            dop = np.array([v for *_r, v in pts], dtype=np.float32)
+            sx, sy, depth, keep = camera3d.project(xyz, self.camera, img.shape[1], img.shape[0])
+            for x, y, v in zip(sx, sy, dop[keep]):
+                cv2.circle(img, (int(x), int(y)), 3, doppler_bgr(float(v)), -1, cv2.LINE_AA)
+        return img
+
+    def list_text(self, limit: int = 200) -> str:
+        view = self.view
+        if view is None:
+            return "수신 대기"
+        head = f"RX {view['seconds']}.{view['nanos']:09d}\nreported {view['reported_count']} · parsed "
+        if self.detections:
+            rows = view["detections"]
+            lines = [f"{d['range_meters']:7.1f} m  az {math.degrees(d['azimuth_radians']):6.1f}°  "
+                     f"el {math.degrees(d['elevation_radians']):5.1f}°  dop {d['doppler_velocity_meters_per_second']:6.2f}  "
+                     f"RCS {d['radar_cross_section_square_meters']:5.1f}  {d.get('return_intensity_decibels', 0.0):5.1f} dB"
+                     for d in sorted(rows, key=lambda d: d["range_meters"])[:limit]]
+            cols = "  거리       방위      고각     도플러   RCS     강도"
+        else:
+            rows = view["objects"]
+            lines = [f"{o['object_id']:>8}  c{o.get('semantic_class_id', 0):<4} "
+                     f"({o['center_x_meters']:6.1f}, {o['center_y_meters']:6.1f})  "
+                     f"v ({o['velocity_x_meters_per_second']:5.1f}, {o['velocity_y_meters_per_second']:5.1f})"
+                     for o in rows[:limit]]
+            cols = "  ID       class  위치 (앞, 왼)      속도"
+        more = f"\n… {len(rows) - limit}개 더" if len(rows) > limit else ""
+        return head + f"{len(rows)}\n\n{cols}\n" + "\n".join(lines) + more

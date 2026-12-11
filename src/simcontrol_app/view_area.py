@@ -215,6 +215,17 @@ class ViewArea:
                         dpg.add_spacer(height=4)
                         dpg.add_text(f"수신 간격 (최근 {WINDOW_SEC:.0f} s)", color=C_MUTED)
                         self._build_kv("va_int", INTERVAL_ROWS)
+                        with dpg.group(tag="va_radar", show=False):
+                            dpg.add_spacer(height=6)
+                            dpg.add_separator()
+                            with dpg.group(horizontal=True):
+                                dpg.add_text("범위", color=C_MUTED)
+                                dpg.add_combo(sensor_views.RANGE_CHOICES, tag="va_radar_range", width=90,
+                                              default_value="자동", callback=self._on_radar_option)
+                                dpg.add_radio_button(["위", "3D"], tag="va_radar_mode", horizontal=True,
+                                                     default_value="위", callback=self._on_radar_option)
+                            dpg.add_input_text(tag="va_radar_list", multiline=True, readonly=True,
+                                               width=-1, height=260)
                         dpg.add_spacer(height=6)
                         dpg.add_separator()
                         dpg.add_text("동작", color=C_MUTED)
@@ -249,9 +260,18 @@ class ViewArea:
             dpg.add_mouse_double_click_handler(button=dpg.mvMouseButton_Left,
                                                callback=lambda: self._lidar_reset())
 
+    def _on_radar_option(self) -> None:
+        v = self.views[self.selected] if self.selected is not None else None
+        if v is not None and isinstance(v.receiver, sensor_views.RadarStream):
+            v.receiver.range_choice = dpg.get_value("va_radar_range")
+            v.receiver.mode = dpg.get_value("va_radar_mode")
+            if v.receiver.view is not None:
+                v.receiver._update_range(v.receiver._points(v.receiver.view))
+            v.receiver.redraw()
+
     def _hovered_lidar(self) -> Optional[View]:
         for v in self.views:
-            if v is not None and isinstance(v.receiver, sensor_views.LidarStream) \
+            if v is not None and getattr(v.receiver, "is_3d", False) \
                     and dpg.is_item_shown(v.tag("img")) and dpg.is_item_hovered(v.tag("img")):
                 return v
         return None
@@ -264,7 +284,7 @@ class ViewArea:
                 return
             self._drag_slot, self._drag_prev = v.index, (0.0, 0.0)
         v = self.views[self._drag_slot]
-        if v is None or not isinstance(v.receiver, sensor_views.LidarStream):
+        if v is None or not getattr(v.receiver, "is_3d", False):
             return
         dx, dy = ax - self._drag_prev[0], ay - self._drag_prev[1]
         self._drag_prev = (ax, ay)
@@ -680,6 +700,14 @@ class ViewArea:
         for n, v in enumerate(vals):
             dpg.set_value(f"va_int{n}", v)
         dpg.configure_item("va_int3", color=C_WARN if color == C_WARN else (C_PASS if vals[3] == "없음" else C_TEXT))
+        radar = view.receiver if isinstance(view.receiver, sensor_views.RadarStream) else None
+        dpg.configure_item("va_radar", show=radar is not None)
+        if radar is not None:
+            dpg.set_value("va_radar_range", radar.range_choice)
+            dpg.set_value("va_radar_mode", radar.mode)
+            dpg.configure_item("va_radar_mode", show=radar.detections)
+            if not view.frozen:
+                dpg.set_value("va_radar_list", radar.list_text())
         dpg.configure_item("va_btn_freeze_one", label="재개" if view.frozen else "정지")
         dpg.configure_item("va_btn_save", label="프레임 저장 (PNG)" if st.is_image else "현재 값 저장 (CSV)")
 
