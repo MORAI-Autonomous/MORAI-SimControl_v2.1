@@ -167,6 +167,13 @@ class ReplayArea:
                     dpg.add_progress_bar(tag="rp_progress", default_value=0.0, width=-1, overlay="")
                     dpg.add_text("", tag="rp_error", color=C_FAIL, wrap=800)
                     dpg.add_spacer(height=6)
+                    with dpg.group(tag="rp_tp_preview", show=False):
+                        dpg.add_text("궤적", color=C_TEXT)
+                        dpg.add_text("", tag="rp_tpv_summary", color=C_MUTED, wrap=800)
+                        with dpg.plot(tag="rp_tpv_plot", height=-1, width=-1, equal_aspects=True):
+                            dpg.add_plot_legend()
+                            dpg.add_plot_axis(dpg.mvXAxis, label="x (m)", tag="rp_tpv_x")
+                            dpg.add_plot_axis(dpg.mvYAxis, label="y (m)", tag="rp_tpv_y")
                     with dpg.group(tag="rp_preview"):
                         dpg.add_text("파일 내용", color=C_TEXT)
                         dpg.add_text("", tag="rp_pv_summary", color=C_MUTED)
@@ -286,11 +293,43 @@ class ReplayArea:
             dpg.add_text(f"… 처음 {self.PREVIEW_ROWS}행만 표에 보입니다 (그래프는 전체)", parent="rp_pv_table",
                          color=C_FAINT)
 
+    def _tp_preview(self, sig: tuple) -> None:
+        """Path of each track on the map plane, its start, and the current position while playing."""
+        dpg.delete_item("rp_tpv_y", children_only=True)
+        self._tpv: List[tuple] = []  # (scatter tag, rows)
+        lines = []
+        for n, (eid, path) in enumerate(sig):
+            if not path:
+                continue
+            try:
+                rows = load_poses(path)
+            except Exception as exc:
+                lines.append(f"{n + 1} {eid or '-'}: 읽지 못했습니다 ({exc})")
+                continue
+            if not rows:
+                continue
+            xs = [r["location"]["x"] for r in rows]
+            ys = [r["location"]["y"] for r in rows]
+            name = f"{n + 1} {eid or '(차량 없음)'}"
+            dpg.add_line_series(xs, ys, label=name, parent="rp_tpv_y")
+            dpg.add_scatter_series([xs[0]], [ys[0]], label=f"{n + 1} 시작", parent="rp_tpv_y")
+            now = dpg.add_scatter_series([xs[0]], [ys[0]], parent="rp_tpv_y")
+            self._tpv.append((now, rows))
+            times = [r["time"] for r in rows if r["time"] is not None]
+            dur = f"{times[-1] - times[0]:.1f} s" if len(times) > 1 else "시간 열 없음"
+            dist = sum(((xs[i + 1] - xs[i]) ** 2 + (ys[i + 1] - ys[i]) ** 2) ** 0.5 for i in range(len(xs) - 1))
+            lines.append(f"{name}: {len(rows)}행 · {dur} · {dist:.0f} m")
+        dpg.set_value("rp_tpv_summary", "\n".join(lines) if lines else "차량별로 궤적 CSV 를 고르면 여기에 그려집니다")
+        if self._tpv:
+            dpg.fit_axis_data("rp_tpv_x")
+            dpg.fit_axis_data("rp_tpv_y")
+
     def _set_tab(self, key: str) -> None:
         if self.player is not None and self.player.running:
             return
         self.tab = key
         dpg.configure_item("rp_preview", show=(key == "fp"))
+        dpg.configure_item("rp_tp_preview", show=(key == "tp"))
         for k, _ in TABS:
             dpg.configure_item(f"rp_{k}", show=(k == key))
             dpg.bind_item_theme(f"rp_tab_{k}", "th_selected" if k == key else 0)
@@ -399,6 +438,11 @@ class ReplayArea:
         if path != getattr(self, "_pv_path", None):
             self._pv_path = path
             self._preview(path)
+        sig = tuple((dpg.get_value(f"rp_tp_{n}_vehicle") or "", (dpg.get_value(f"rp_tp_{n}_csv") or "").strip().strip('"'))
+                    for n in range(self._tracks))
+        if sig != getattr(self, "_tpv_sig", None):
+            self._tpv_sig = sig
+            self._tp_preview(sig)
         p = self.player
         running = p is not None and p.running
         if running != getattr(self, "_shown_running", None):
@@ -415,3 +459,7 @@ class ReplayArea:
         times = getattr(self, "_pv_times", [])
         if p.name.startswith("제어값") and times and p.index:
             dpg.set_value("rp_pv_now", [[times[min(p.index, len(times)) - 1]]])
+        if p.name.startswith("궤적") and p.index:
+            for tag, rows in getattr(self, "_tpv", []):
+                r = rows[min(p.index, len(rows)) - 1]["location"]
+                dpg.set_value(tag, [[r["x"]], [r["y"]]])
