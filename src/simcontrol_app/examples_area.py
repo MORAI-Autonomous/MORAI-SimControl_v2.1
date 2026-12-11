@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional
 import dearpygui.dearpygui as dpg
 
 from simcontrol_app import log_store
+from simcontrol_app.chaser_tab import ChaserTab
 from simcontrol_app.path_follow import PathFollower, load_csv
 from utils import ui_queue
 
@@ -27,14 +28,17 @@ class ExamplesArea:
         self._is_connected = is_connected
         self.vehicles: List[Dict[str, Any]] = []
         self.followers: Dict[str, PathFollower] = {}
+        self.chaser = ChaserTab(call, is_connected)
+        self.tab = "pf"
 
     # ---- build ----------------------------------------------------------------
 
     def build(self, parent: int | str) -> None:
         with dpg.group(parent=parent):
             with dpg.group(horizontal=True):
-                dpg.add_button(tag="ex_tab_pf", label="Path Follow")
-                dpg.bind_item_theme("ex_tab_pf", "th_selected")
+                dpg.add_button(tag="ex_tab_pf", label="Path Follow", callback=lambda: self._set_tab("pf"))
+                dpg.add_button(tag="ex_tab_cs", label="Chaser", callback=lambda: self._set_tab("cs"))
+            self._ex_parent = dpg.last_container()
             with dpg.group(horizontal=True, tag="pf_body"):
                 with dpg.child_window(tag="pf_left", width=LEFT_W, border=True):
                     with dpg.group(horizontal=True):
@@ -71,8 +75,18 @@ class ExamplesArea:
                     dpg.add_text("시나리오를 재생한 뒤 시작하세요. 정지하면 브레이크를 밟고 멈춥니다.",
                                  color=C_FAINT)
                     dpg.add_group(tag="pf_status")
+            self.chaser.build(self._ex_parent)
+        self._set_tab("pf")
+
+    def _set_tab(self, key: str) -> None:
+        self.tab = key
+        dpg.configure_item("pf_body", show=(key == "pf"))
+        self.chaser.show(key == "cs")
+        for k in ("pf", "cs"):
+            dpg.bind_item_theme(f"ex_tab_{k}", "th_selected" if k == key else 0)
 
     def set_size(self, width: int, height: int) -> None:
+        self.chaser.set_size(width, height)
         dpg.configure_item("pf_left", height=height - 40)
         dpg.configure_item("pf_right", width=width - LEFT_W - 16, height=height - 40)
 
@@ -215,17 +229,22 @@ class ExamplesArea:
 
     def shutdown(self) -> None:
         self.stop_all()
+        self.chaser.stop()
 
     def on_status(self, status: Dict[str, Any]) -> None:
         # Nothing to drive once the run ends
-        if status.get("state") not in ("SCENARIO_STATE_PLAYING", "SCENARIO_STATE_PAUSED") and \
-                any(f.running for f in self.followers.values()):
-            self.stop_all()
+        if status.get("state") not in ("SCENARIO_STATE_PLAYING", "SCENARIO_STATE_PAUSED"):
+            if any(f.running for f in self.followers.values()):
+                self.stop_all()
+            self.chaser.stop()
 
     # ---- status ---------------------------------------------------------------------
 
     def tick(self, shown: bool) -> None:
         if not shown or not dpg.does_item_exist("pf_status"):
+            return
+        if self.tab == "cs":
+            self.chaser.tick()
             return
         self._update_run_ui()
         sig = tuple(sorted(self.followers))
