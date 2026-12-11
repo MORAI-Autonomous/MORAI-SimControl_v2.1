@@ -166,6 +166,21 @@ class ReplayArea:
                     dpg.add_text("", tag="rp_state", color=C_MUTED)
                     dpg.add_progress_bar(tag="rp_progress", default_value=0.0, width=-1, overlay="")
                     dpg.add_text("", tag="rp_error", color=C_FAIL, wrap=800)
+                    dpg.add_spacer(height=6)
+                    with dpg.group(tag="rp_preview"):
+                        dpg.add_text("파일 내용", color=C_TEXT)
+                        dpg.add_text("", tag="rp_pv_summary", color=C_MUTED)
+                        with dpg.plot(tag="rp_pv_plot", height=240, width=-1):
+                            dpg.add_plot_legend()
+                            dpg.add_plot_axis(dpg.mvXAxis, label="시간 (s)", tag="rp_pv_x")
+                            with dpg.plot_axis(dpg.mvYAxis, label="페달 0~1", tag="rp_pv_y"):
+                                dpg.add_line_series([], [], label="Acc", tag="rp_pv_acc")
+                                dpg.add_line_series([], [], label="Brk", tag="rp_pv_brk")
+                                dpg.add_inf_line_series([], tag="rp_pv_now")
+                            with dpg.plot_axis(dpg.mvYAxis2, label="SWA (deg)", tag="rp_pv_y2", opposite=True):
+                                dpg.add_line_series([], [], label="SWA", tag="rp_pv_swa")
+                        with dpg.child_window(tag="rp_pv_table_box", height=-1, border=False):
+                            dpg.add_group(tag="rp_pv_table")
         self._set_tab("fp")
 
     def _vehicle_row(self, label: str, tag: str) -> None:
@@ -225,10 +240,57 @@ class ReplayArea:
                 dpg.add_combo(self.vehicles, tag=f"rp_tp_{n}_vehicle", width=-1)
             self._file_row(f"rp_tp_{n}_csv", "궤적 CSV", "궤적 CSV 열기")
 
+    PREVIEW_ROWS = 500
+
+    def _preview(self, path: str) -> None:
+        """Summary, plot and table of the control CSV (fp tab)."""
+        dpg.delete_item("rp_pv_table", children_only=True)
+        self._pv_times: List[float] = []
+        if not path:
+            dpg.set_value("rp_pv_summary", "CSV 를 고르면 여기에 내용이 보입니다")
+            for t in ("rp_pv_acc", "rp_pv_brk", "rp_pv_swa"):
+                dpg.set_value(t, [[], []])
+            return
+        try:
+            raw = _read(path)
+            rows = load_controls(path)
+        except Exception as exc:
+            dpg.set_value("rp_pv_summary", f"읽지 못했습니다: {exc}")
+            return
+        times = [r["time"] if r["time"] is not None else i * DEFAULT_GAP_SEC for i, r in enumerate(rows)]
+        self._pv_times = times
+        swa = [r["swa"] for r in rows]
+        dur = times[-1] - times[0] if times else 0.0
+        dpg.set_value("rp_pv_summary", f"{len(rows)}행 · {dur:.2f} s · Acc 최대 {max((r['throttle'] for r in rows), default=0):.2f}"
+                      f" · Brk 최대 {max((r['brake'] for r in rows), default=0):.2f}"
+                      f" · SWA {min(swa, default=0):.1f} ~ {max(swa, default=0):.1f} deg")
+        dpg.set_value("rp_pv_acc", [times, [r["throttle"] for r in rows]])
+        dpg.set_value("rp_pv_brk", [times, [r["brake"] for r in rows]])
+        dpg.set_value("rp_pv_swa", [times, swa])
+        dpg.set_value("rp_pv_now", [[times[0]] if times else []])
+        dpg.fit_axis_data("rp_pv_x")
+        dpg.fit_axis_data("rp_pv_y")
+        dpg.fit_axis_data("rp_pv_y2")
+        cols = list(raw[0].keys()) if raw else []
+        with dpg.table(parent="rp_pv_table", header_row=True, row_background=True, scrollY=True, height=-1,
+                       policy=dpg.mvTable_SizingStretchProp, freeze_rows=1):
+            dpg.add_table_column(label="#", init_width_or_weight=0.3)
+            for c in cols:
+                dpg.add_table_column(label=c)
+            for i, r in enumerate(raw[:self.PREVIEW_ROWS]):
+                with dpg.table_row():
+                    dpg.add_text(str(i + 1), color=C_FAINT)
+                    for c in cols:
+                        dpg.add_text(r.get(c, ""))
+        if len(raw) > self.PREVIEW_ROWS:
+            dpg.add_text(f"… 처음 {self.PREVIEW_ROWS}행만 표에 보입니다 (그래프는 전체)", parent="rp_pv_table",
+                         color=C_FAINT)
+
     def _set_tab(self, key: str) -> None:
         if self.player is not None and self.player.running:
             return
         self.tab = key
+        dpg.configure_item("rp_preview", show=(key == "fp"))
         for k, _ in TABS:
             dpg.configure_item(f"rp_{k}", show=(k == key))
             dpg.bind_item_theme(f"rp_tab_{k}", "th_selected" if k == key else 0)
@@ -333,6 +395,10 @@ class ReplayArea:
     def tick(self, shown: bool) -> None:
         if not shown or not dpg.does_item_exist("rp_btn"):
             return
+        path = (dpg.get_value("rp_fp_csv") or "").strip().strip('"')
+        if path != getattr(self, "_pv_path", None):
+            self._pv_path = path
+            self._preview(path)
         p = self.player
         running = p is not None and p.running
         if running != getattr(self, "_shown_running", None):
@@ -346,3 +412,6 @@ class ReplayArea:
         dpg.set_value("rp_progress", p.index / p.total if p.total else 0.0)
         dpg.configure_item("rp_progress", overlay=f"{p.index} / {p.total}")
         dpg.set_value("rp_error", p.error)
+        times = getattr(self, "_pv_times", [])
+        if p.name.startswith("제어값") and times and p.index:
+            dpg.set_value("rp_pv_now", [[times[min(p.index, len(times)) - 1]]])
