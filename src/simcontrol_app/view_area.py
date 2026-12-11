@@ -402,8 +402,8 @@ class ViewArea:
                     dpg.add_line_series([], [], tag=f"view{i}_s1")
                     dpg.add_line_series([], [], tag=f"view{i}_s2")
                     dpg.add_line_series([], [], tag=f"view{i}_s3")
-            dpg.add_input_text(tag=f"view{i}_list", multiline=True, readonly=True, width=-1, height=120,
-                               show=False)
+            dpg.add_table(tag=f"view{i}_list", header_row=True, row_background=True, scrollY=True,
+                          policy=dpg.mvTable_SizingStretchSame, height=120, show=False, borders_innerV=True)
             with dpg.item_handler_registry(tag=f"view{i}_handlers"):
                 dpg.add_item_clicked_handler(callback=lambda s, a, u: self.select(u), user_data=i)
             dpg.bind_item_handler_registry(f"view{i}_img", f"view{i}_handlers")
@@ -489,6 +489,8 @@ class ViewArea:
         dpg.configure_item(view.tag("vtype"), items=vts, default_value=view.vtype)
         dpg.configure_item(view.tag("ctype"), items=cts, default_value=view.ctype)
         dpg.set_value(view.tag("cnote"), "")
+        view.list_cols = None  # type: ignore[attr-defined]
+        dpg.delete_item(view.tag("list"), children_only=True)
         dpg.set_value(view.tag("s1"), [[], []])
         dpg.set_value(view.tag("s2"), [[], []])
         dpg.set_value(view.tag("s3"), [[], []])
@@ -542,8 +544,19 @@ class ViewArea:
         """Chart part of a cell; called twice a second."""
         if view.ctype == CHART_LIST:
             if not view.frozen and isinstance(view.receiver, sensor_views.RadarStream):
-                dpg.set_value(view.tag("list"), view.receiver.list_text())
-            dpg.set_value(view.tag("cnote"), "")
+                summary, cols, rows = view.receiver.list_table()
+                tbl = view.tag("list")
+                if cols != getattr(view, "list_cols", None):
+                    dpg.delete_item(tbl, children_only=True)
+                    for c in cols:
+                        dpg.add_table_column(label=c, parent=tbl)
+                    view.list_cols = cols  # type: ignore[attr-defined]
+                dpg.delete_item(tbl, children_only=True, slot=1)
+                for r in rows:
+                    with dpg.table_row(parent=tbl):
+                        for cell in r:
+                            dpg.add_text(cell)
+                dpg.set_value(view.tag("cnote"), summary)
             return
         if view.ctype == CHART_RATE:
             with view.lock:

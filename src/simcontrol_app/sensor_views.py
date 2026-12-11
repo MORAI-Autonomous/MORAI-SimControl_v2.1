@@ -374,6 +374,30 @@ class RadarStream:
                 cv2.circle(img, (int(x), int(y)), r if self.detections else r * 2, color, -1, cv2.LINE_AA)
         return img
 
+    def list_table(self, limit: int = 200) -> tuple:
+        """(summary, column names, rows of text) for the list chart."""
+        view = self.view
+        if view is None:
+            return "수신 대기", [], []
+        if self.detections:
+            items = sorted(view["detections"], key=lambda d: d["range_meters"])
+            cols = ["거리 m", "방위 °", "고각 °", "도플러 m/s", "RCS m²", "강도 dB"]
+            rows = [[f"{d['range_meters']:.1f}", f"{math.degrees(d['azimuth_radians']):.1f}",
+                     f"{math.degrees(d['elevation_radians']):.1f}",
+                     f"{d['doppler_velocity_meters_per_second']:.2f}",
+                     f"{d['radar_cross_section_square_meters']:.1f}",
+                     f"{d.get('return_intensity_decibels', 0.0):.1f}"] for d in items[:limit]]
+        else:
+            items = view["objects"]
+            cols = ["ID", "class", "앞 m", "왼 m", "높이 m", "속도 앞", "속도 왼"]
+            rows = [[o["object_id"], str(o.get("semantic_class_id", 0)), f"{o['center_x_meters']:.1f}",
+                     f"{o['center_y_meters']:.1f}", f"{o['center_z_meters']:.1f}",
+                     f"{o['velocity_x_meters_per_second']:.1f}", f"{o['velocity_y_meters_per_second']:.1f}"]
+                    for o in items[:limit]]
+        summary = (f"RX {view['seconds']}.{view['nanos']:09d} · reported {view['reported_count']} · "
+                   f"parsed {len(items)}" + (f" · 가까운 {limit}개만" if len(items) > limit else ""))
+        return summary, cols, rows
+
     def list_text(self, limit: int = 200) -> str:
         view = self.view
         if view is None:
