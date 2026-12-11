@@ -609,8 +609,10 @@ class ViewArea:
         if not st.is_camera:
             return MessageReceiver(st.port, st.tmpl_path, lambda m, n, v=view: self._on_message(v, m, n))
         if t == stream_types.RGB:
-            return CameraReceiver(ip="0.0.0.0", port=st.port, show=False,
-                                  on_frame=lambda f, v=view: self._on_frame(v, f, ""))
+            rx = CameraReceiver(ip="0.0.0.0", port=st.port, show=False,
+                                on_frame=lambda f, v=view: self._on_frame(
+                                    v, f, f"{rx.last_format} · {camera_views.size_text(rx.last_size)}"))
+            return rx
         if t == stream_types.H264:
             return CameraH264Receiver(ip="0.0.0.0", port=st.port,
                                       on_frame=lambda f, info, v=view: self._on_frame(v, f, ""))

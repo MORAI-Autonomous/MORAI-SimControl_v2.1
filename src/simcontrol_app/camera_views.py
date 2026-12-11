@@ -68,11 +68,21 @@ class DepthStream:
         self._on_packet(raw, extra, self.render)
 
 
+def size_text(n: int) -> str:
+    """Bytes of one frame as sent: exact bytes, with KB / MB beside them."""
+    if n >= 1 << 20:
+        return f"{n:,} B ({n / (1 << 20):.2f} MB)"
+    if n >= 1 << 10:
+        return f"{n:,} B ({n / (1 << 10):.0f} KB)"
+    return f"{n:,} B"
+
+
 class SegmentationStream:
     """Semantic or Instance: the simulator's own colours, shown as they come."""
 
     def __init__(self, port: int, label: str, on_frame: Callable[[np.ndarray, str], None]) -> None:
         self.label = label
+        self.label_colours = "RGB" not in label
         self._on_frame = on_frame
         self._rx = CameraSemanticReceiver(ip="0.0.0.0", port=port, on_packet=self._packet)
 
@@ -86,6 +96,8 @@ class SegmentationStream:
         frame: Optional[np.ndarray] = packet.get("frame")
         if frame is None:
             return
-        fmt = str(packet.get("pixel_format", ""))
-        extra = f"{fmt} · 색 {int(packet.get('unique_count', 0))}개" if packet.get("unique_count") else fmt
+        # Format and bytes of the frame as sent; the colour count means something for labels only
+        extra = f"{packet.get('pixel_format', '')} · {size_text(int(packet.get('raw_size', 0)))}"
+        if packet.get("unique_count") and self.label_colours:
+            extra += f" · 색 {int(packet['unique_count'])}개"
         self._on_frame(frame, extra)
