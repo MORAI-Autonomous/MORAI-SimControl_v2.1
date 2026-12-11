@@ -33,7 +33,7 @@ LOG_ROWS_MAX = 500
 BODY_PX = 18
 TITLE_PX = 32
 CARD_MIN_W = 340
-STACKED_CARD_H = (150, 210, 280)
+STACKED_CARD_H = (150, 210, 330)
 
 # MORAI dark palette.
 C_BG = (23, 22, 27)
@@ -310,7 +310,9 @@ class SimControlApp:
                             dpg.add_button(tag="btn_enter", label="그대로 시작", width=-1, height=36,
                                            callback=self._enter_workspace)
                             dpg.bind_item_theme("btn_enter", "th_primary")
-                            with dpg.collapsing_header(label="다른 Suite 열기", default_open=False):
+                            dpg.add_spacer(height=6)
+                            dpg.add_text("다른 Suite 열기", color=C_MUTED)
+                            with dpg.group():
                                 with dpg.group(horizontal=True):
                                     dpg.add_input_text(tag="in_suite", hint="Suite 경로 (.msuite)", width=-90)
                                     dpg.add_button(label="찾기", width=-1, callback=lambda: dpg.show_item("dlg_suite"))
@@ -393,7 +395,7 @@ class SimControlApp:
         for i in (1, 2, 3):
             # Stacked cards get fixed heights sized to their content; height 0 in DearPyGui fills the window.
             dpg.configure_item(f"card_{i}", width=card_w,
-                               height=320 if side_by_side else STACKED_CARD_H[i - 1])
+                               height=360 if side_by_side else STACKED_CARD_H[i - 1])
         for tag in ("st_sim", "st_connect", "st_current", "st_suite"):
             dpg.configure_item(tag, wrap=card_w - 30)
 
