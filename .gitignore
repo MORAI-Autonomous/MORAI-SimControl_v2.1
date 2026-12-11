@@ -35,3 +35,6 @@ assets/logo_console.ico
 
 # Measurement results (rtf_check, determinism_check); they differ per PC
 /measurements/
+captures/
+logs/
+recordings/

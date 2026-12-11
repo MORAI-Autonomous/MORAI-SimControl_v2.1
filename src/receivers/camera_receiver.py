@@ -201,6 +201,9 @@ class CameraReceiver(threading.Thread):
         if frame is None:
             return
 
+        # What the simulator sent, for the viewer: encoded bytes per frame and their format
+        self.last_size = len(img_bytes)
+        self.last_format = "PNG" if img_bytes[:4] == b"\x89PNG" else "JPEG" if img_bytes[:2] == b"\xff\xd8" else "?"
         with self._lock:
             self.last_frame = frame
 

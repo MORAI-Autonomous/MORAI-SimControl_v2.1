@@ -23,7 +23,10 @@ class UDPThread(threading.Thread):
         while self.running:
             try:
                 data, _ = self.sock.recvfrom(65535)
-                parsed  = self.parse_fn(data)
+                try:
+                    parsed = self.parse_fn(data)
+                except Exception:
+                    continue  # one bad packet must not end the receive loop
                 if parsed is not None:
                     self.on_data(parsed)
             except OSError:

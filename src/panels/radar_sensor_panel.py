@@ -454,9 +454,13 @@ def _render_object_series(objects: list) -> None:
     groups = {}
     for item in objects:
         color_hash = item["classification_color_hash_rgba"] & 0xFFFFFFFF
+        if not color_hash:
+            # Current templates send semantic_class_id instead of a colour: one opaque colour per class
+            palette = (0xF5DC50FF, 0x78C85AFF, 0x50A0F0FF, 0xF07878FF, 0xC878F0FF)
+            color_hash = palette[item.get("semantic_class_id", 0) % len(palette)]
         plot_x, plot_y = groups.setdefault(color_hash, ([], []))
-        plot_x.append(item["center_x_meters"])
-        plot_y.append(item["center_y_meters"])
+        plot_x.append(item["center_y_meters"])  # X axis is lateral
+        plot_y.append(item["center_x_meters"])  # Y axis is forward
 
     for color_hash, (plot_x, plot_y) in groups.items():
         series_tag = _tag(_OBJECTS, f"color_{color_hash:08x}")

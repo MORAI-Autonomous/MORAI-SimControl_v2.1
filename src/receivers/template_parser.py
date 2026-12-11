@@ -17,8 +17,11 @@ _TYPE_MAP: Dict[str, tuple] = {
     "INT32":  ("i", 4),
     "INT64":  ("q", 8),
     "UINT32": ("I", 4),
+    "UINT64": ("Q", 8),
+    "BOOL":   ("?", 1),
     "ENUM":   ("I", 4),  # treated as UINT32
 }
+_FIXED_LENGTH = ("STRING", "BYTES")  # take "length" bytes
 
 # ── Field / Segment definitions ───────────────────────────────────────
 
@@ -37,16 +40,22 @@ class FieldDef:
         return self.var_type == "STRING"
 
     @property
+    def is_fixed_length(self) -> bool:
+        return self.var_type in _FIXED_LENGTH
+
+    @property
     def byte_size(self) -> int:
-        if self.is_string:
+        if self.is_fixed_length:
             return self.length
         return _TYPE_MAP.get(self.var_type, ("", 0))[1]
 
     @property
     def struct_char(self) -> str:
-        if self.is_string:
+        if self.is_fixed_length:
             return f"{self.length}s"
-        return _TYPE_MAP.get(self.var_type, ("x",))[0]
+        if self.var_type not in _TYPE_MAP:
+            raise ValueError(f"unsupported template field type {self.var_type} ({self.name})")
+        return _TYPE_MAP[self.var_type][0]
 
 
 class SegmentDef:
@@ -128,6 +137,8 @@ class TemplateParser:
     def _decode(field: FieldDef, raw: Any) -> Any:
         if field.is_string:
             return raw.split(b"\x00", 1)[0].decode("utf-8", errors="ignore")
+        if field.var_type == "BYTES":
+            return raw.hex()  # ids (16-byte UUIDs) as hex text
         return raw
 
     def _find_count(self, fields_dict: Dict[str, Any]) -> int:
