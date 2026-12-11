@@ -246,6 +246,8 @@ class ExamplesArea:
                         for col in ("state", "speed", "thr", "brk", "steer", "prog"):
                             dpg.add_text("", tag=f"pf_s_{eid}_{col}")
             dpg.add_text("", tag="pf_errors", parent="pf_status", color=C_FAIL, wrap=900)
+        if not self.followers:
+            return
         errors = []
         for eid, f in self.followers.items():
             with f.lock:
