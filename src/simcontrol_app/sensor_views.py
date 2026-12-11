@@ -343,21 +343,24 @@ class RadarStream:
         grid, axis, label = (40, 44, 52), (75, 80, 95), (140, 145, 155)
         left_px, bottom_px = self.MARGIN_L, self.H - self.MARGIN_B
         step = self._nice_step(scale)
+        # Lateral extent ends on a whole tick on both sides, so the end labels sit at the plot edges
+        px_step = step * scale
+        kmax = max(1, int(min(ox - left_px, self.W - 20 - ox) // px_step))
+        x_lo, x_hi = int(ox - kmax * px_step), int(ox + kmax * px_step)
         # Grid: forward lines (horizontal) and lateral lines (vertical), labelled on the axes
         k = 0
         while True:
             y = int(oy - k * step * scale)
             if y < 0:
                 break
-            cv2.line(img, (left_px, y), (self.W, y), axis if k == 0 else grid, 1)
-            cv2.putText(img, f"{k * step:g}", (6, y + 5), cv2.FONT_HERSHEY_SIMPLEX, font * 0.9, label, 1,
+            cv2.line(img, (x_lo, y), (x_hi, y), axis if k == 0 else grid, 1)
+            fw = cv2.getTextSize(f"{k * step:g}", cv2.FONT_HERSHEY_SIMPLEX, font * 0.9, 1)[0][0]
+            cv2.putText(img, f"{k * step:g}", (x_lo - fw - 6, y + 5), cv2.FONT_HERSHEY_SIMPLEX, font * 0.9, label, 1,
                         cv2.LINE_AA)
             k += 1
         k = 0
-        while True:
+        while k <= kmax:
             dx = int(k * step * scale)
-            if ox - dx < left_px and ox + dx > self.W:
-                break
             for sign in ((1,) if k == 0 else (1, -1)):
                 x = ox - sign * dx
                 if left_px <= x < self.W:
@@ -367,12 +370,12 @@ class RadarStream:
                     cv2.putText(img, text, (x - tw // 2, bottom_px + 16), cv2.FONT_HERSHEY_SIMPLEX, font * 0.9,
                                 label, 1, cv2.LINE_AA)
             k += 1
-        cv2.line(img, (left_px, 0), (left_px, bottom_px), axis, 1)
-        cv2.line(img, (left_px, bottom_px), (self.W, bottom_px), axis, 1)
+        cv2.line(img, (x_lo, 0), (x_lo, bottom_px), axis, 1)
+        cv2.line(img, (x_lo, bottom_px), (x_hi, bottom_px), axis, 1)
         cv2.putText(img, "forward (m)", (6, 14), cv2.FONT_HERSHEY_SIMPLEX, font * 0.85, label, 1, cv2.LINE_AA)
         t = "lateral (m), left +"
         tw = cv2.getTextSize(t, cv2.FONT_HERSHEY_SIMPLEX, font * 0.85, 1)[0][0]
-        cv2.putText(img, t, (self.W - tw - 8, self.H - 4), cv2.FONT_HERSHEY_SIMPLEX, font * 0.85, label, 1,
+        cv2.putText(img, t, (ox - tw // 2, self.H - 4), cv2.FONT_HERSHEY_SIMPLEX, font * 0.85, label, 1,
                     cv2.LINE_AA)
         # Range rings on top of the grid
         r_step = self.range_m / 4
