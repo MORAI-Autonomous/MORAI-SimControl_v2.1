@@ -1,4 +1,4 @@
-"""Recording, from anywhere: top bar [● 기록] opens this window.
+"""Recording, from anywhere: top bar [●] opens this window.
 
 What to record is a list of kinds so more can be added later; for now one kind, 궤적 (trajectory):
 the pose and speed of the chosen entities from GetEntityState, saved per entity to
@@ -123,7 +123,7 @@ class Recorder:
         ids = [e["entity_id"] for e in self.entities
                if dpg.does_item_exist(f"rec_e_{e['entity_id']}") and dpg.get_value(f"rec_e_{e['entity_id']}")]
         if not ids:
-            log_store.warn("기록", "기록할 대상을 고르세요 (상단 [● 기록] 창)")
+            log_store.warn("기록", "기록할 대상을 고르세요 (상단 [●] 창)")
             self.open()
             return
         period = 1.0 / int(dpg.get_value("rec_hz"))

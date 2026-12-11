@@ -85,7 +85,7 @@ def _write_error_log(text: str) -> None:
         pass
 
 
-TB_CTRL_W = 490  # play/pause, stop and the run state, kept at the right edge
+TB_CTRL_W = 480  # play/pause, stop and the run state, kept at the right edge
 TB_HOME_W = 56  # back-to-connection button at the left edge
 
 
@@ -359,6 +359,9 @@ class SimControlApp:
                 dpg.add_theme_color(dpg.mvThemeCol_Button, (120, 36, 40))
                 dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (160, 48, 54))
                 dpg.add_theme_color(dpg.mvThemeCol_Text, (255, 210, 210))
+        with dpg.theme(tag="th_rec_icon"):
+            with dpg.theme_component(dpg.mvButton):
+                dpg.add_theme_color(dpg.mvThemeCol_Text, (235, 70, 70))
         with dpg.theme(tag="th_selected"):
             with dpg.theme_component(dpg.mvButton):
                 dpg.add_theme_color(dpg.mvThemeCol_Button, C_ACCENT)
@@ -460,7 +463,8 @@ class SimControlApp:
                         # its length never moves them.
                         dpg.add_button(tag="tb_play", label="▶", width=40, callback=self._play_pause)
                         dpg.add_button(label="■", width=40, callback=lambda: self._control("SCENARIO_ACTION_STOP"))
-                        dpg.add_button(tag="tb_rec", label="● 기록", width=90, callback=self.recorder.open)
+                        dpg.add_button(tag="tb_rec", label="●", width=40, callback=self.recorder.open)
+                        dpg.bind_item_theme("tb_rec", "th_rec_icon")
                         with dpg.tooltip("tb_rec"):
                             dpg.add_text("기록 창 (궤적 …) · 기록 중엔 경과 시간")
                         dpg.add_button(tag="tb_settings", label="설정", width=56, callback=self.sim_settings.open)
@@ -727,12 +731,13 @@ class SimControlApp:
 
     def _tick_rec_button(self) -> None:
         rec = self.recorder.recording
-        label = f"● {int(self.recorder.elapsed()) // 60}:{int(self.recorder.elapsed()) % 60:02d}" if rec else "● 기록"
+        label = f"● {int(self.recorder.elapsed()) // 60}:{int(self.recorder.elapsed()) % 60:02d}" if rec else "●"
         if label != dpg.get_item_label("tb_rec"):
             dpg.configure_item("tb_rec", label=label)
         if rec != getattr(self, "_rec_shown", None):
             self._rec_shown = rec
-            dpg.bind_item_theme("tb_rec", "th_danger" if rec else 0)
+            dpg.bind_item_theme("tb_rec", "th_danger" if rec else "th_rec_icon")
+            dpg.configure_item("tb_rec", width=80 if rec else 40)
 
     def _to_replay_tracks(self, pairs: list) -> None:
         self.replay_area.load_tracks(pairs)

@@ -234,7 +234,7 @@ class ReplayArea:
             dpg.add_input_float(tag="rp_tp_rate", default_value=1.0, width=140, step=0.5, format="x%.1f",
                                 min_value=0.1, max_value=10.0, min_clamped=True, max_clamped=True)
         self._add_track()
-        dpg.add_text("기록은 상단 [● 기록] 에서 합니다.", color=C_FAINT)
+        dpg.add_text("기록은 상단 [●] 버튼에서 합니다.", color=C_FAINT)
 
     def load_tracks(self, pairs: List[tuple]) -> None:
         """Fill the tracks with (entity, csv) pairs, e.g. from the recorder, and show this tab."""
