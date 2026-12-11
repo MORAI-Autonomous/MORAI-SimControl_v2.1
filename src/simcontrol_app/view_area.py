@@ -47,7 +47,7 @@ CAPTURE_DIR = os.path.join(str(ROOT_DIR), "captures")
 
 TPL_RGB_BBOX = "Camera With 2D_3D Bounding Box.tmpl"
 # Camera kinds shown as images here (BBox-only streams come later)
-CAMERA_IMAGE_TYPES = (stream_types.RGB, stream_types.H264, stream_types.RGB_BBOX, stream_types.DEPTH,
+CAMERA_IMAGE_TYPES = (stream_types.RGB, stream_types.RGB_RAW, stream_types.H264, stream_types.RGB_BBOX, stream_types.DEPTH,
                       stream_types.SEMANTIC, stream_types.INSTANCE)
 POINT_TYPES = (stream_types.LIDAR, stream_types.RADAR_OBJECTS, stream_types.RADAR_DETECTIONS)
 RADAR_TYPES = (stream_types.RADAR_OBJECTS, stream_types.RADAR_DETECTIONS)
@@ -618,7 +618,8 @@ class ViewArea:
             # The depth map becomes an image only when the view draws it
             return camera_views.DepthStream(
                 st.port, lambda raw, extra, render, v=view: self._on_frame(v, raw, extra, overlay=render))
-        if t in (stream_types.SEMANTIC, stream_types.INSTANCE):
+        # RGB Raw has the Semantic / Instance layout (image_size, step, BGRA8 image_data)
+        if t in (stream_types.SEMANTIC, stream_types.INSTANCE, stream_types.RGB_RAW):
             return camera_views.SegmentationStream(st.port, stream_types.LABELS[t],
                                                    lambda f, extra, v=view: self._on_frame(v, f, extra))
         return CameraSensorReceiver(ip="0.0.0.0", port=st.port, tmpl_path=st.tmpl_path or resolve_template_path(TPL_RGB_BBOX),
