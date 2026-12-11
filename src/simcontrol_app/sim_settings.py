@@ -40,7 +40,7 @@ class SimSettingsWindow:
                 dpg.add_text("Target FPS", color=C_MUTED)
                 dpg.add_input_int(tag="ss_fps", width=120, min_value=10, max_value=200,
                                   min_clamped=True, max_clamped=True)
-                dpg.add_text("Physics Δt (ms)", color=C_MUTED)
+                dpg.add_text("Physics Delta Time (ms)", color=C_MUTED)
                 dpg.add_input_int(tag="ss_phys", width=120, min_value=5, max_value=100,
                                   min_clamped=True, max_clamped=True)
             with dpg.group(tag="ss_fixed_opts"):
@@ -84,7 +84,7 @@ class SimSettingsWindow:
         dpg.configure_item("ss_rtf_row", show=fixed and not client)
         dpg.configure_item("ss_phys", enabled=fixed)
         dpg.set_value("ss_mode_note",
-                      "Variable: 시뮬레이션 시간이 실제 시간을 따라갑니다. Physics Δt 는 쓰지 않습니다." if not fixed else
+                      "Variable: 시뮬레이션 시간이 실제 시간을 따라갑니다. Physics Delta Time 은 쓰지 않습니다." if not fixed else
                       ("Fixed + client stepping: 클라이언트가 StepSimulation 을 보낼 때마다 한 스텝 진행합니다."
                        if client else "Fixed: 매 프레임 1/FPS 초씩 진행해 같은 결과가 재현됩니다."))
 
