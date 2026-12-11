@@ -15,6 +15,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from transport.proto_client import ProtoCallError
+
 from autonomous_driving.control.pid import Pid
 from autonomous_driving.control.pure_pursuit import PurePursuit
 from autonomous_driving.localization.path_manager import PathManager
@@ -264,10 +266,16 @@ class PathFollower:
             self.state = "정지"
         except Exception as exc:
             text = str(exc)
+            if "NOT_RUNNING" in text:
+                # The scenario stopped (or was never playing): a normal end, not a failure
+                self.state = "시나리오 정지로 멈춤" if self.state == "주행 중" else "시나리오가 재생 중이 아님"
+                return
+            if self._stop.is_set() or not isinstance(exc, ProtoCallError):
+                # Connection gone (simulator closed) or stopped while a call was in flight
+                self.state = "정지" if self._stop.is_set() else "연결 끊김으로 멈춤"
+                return
             if "WRONG_MODE" in text:
                 text += " · Control Source 가 EXTERNAL_AD 이고 DYNAMICS 인 차량이어야 합니다"
-            elif "NOT_RUNNING" in text:
-                text += " · 시나리오를 재생한 뒤 시작하세요"
             self.error = text
             self.state = "오류"
         finally:
