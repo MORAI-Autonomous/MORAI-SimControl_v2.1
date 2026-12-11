@@ -107,10 +107,13 @@ def _start_watchdog(app: "SimControlApp") -> None:
         except OSError:
             pass
 
+    diag = _Diagnostics(log_dir / "simcontrol_diag.log")
+
     def loop() -> None:
         stalled = False
         while True:
             time.sleep(1.0)
+            diag.poll()
             idle = time.monotonic() - app._heartbeat
             if idle > STALL_SEC and not stalled:
                 stalled = True
@@ -127,6 +130,88 @@ def _start_watchdog(app: "SimControlApp") -> None:
 
 
 STALL_SEC = 5.0
+DIAG_EVERY_SEC = 60.0
+
+
+class _Diagnostics:
+    """For the window that stops drawing after the PC was left alone: writes to logs/simcontrol_diag.log
+    every minute (frames drawn, viewport size/minimized, user idle time) and at once when the session
+    locks/unlocks, the user comes back after a long idle (display likely off) or the PC wakes from sleep
+    (wall clock jumps past the monotonic clock). Read only; Windows calls are skipped elsewhere."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._last_write = 0.0
+        self._wall = time.time()
+        self._mono = time.monotonic()
+        self._locked: Optional[bool] = None
+        self._idle_prev = 0.0
+        self._win = sys.platform == "win32"
+        self.write("start")
+
+    def write(self, event: str) -> None:
+        try:
+            frames = dpg.get_frame_count()
+            vp = f"{dpg.get_viewport_client_width()}x{dpg.get_viewport_client_height()}"
+            minimized = dpg.is_viewport_ok() is False
+        except Exception:
+            frames, vp, minimized = -1, "?", "?"
+        line = (f"{time.strftime('%Y-%m-%d %H:%M:%S')} {event} · frames {frames} · viewport {vp}"
+                f" · not_ok {minimized} · idle {self._idle():.0f}s · locked {self._locked}\n")
+        try:
+            self._path.parent.mkdir(exist_ok=True)
+            with open(self._path, "a", encoding="utf-8") as f:
+                f.write(line)
+        except OSError:
+            pass
+        self._last_write = time.monotonic()
+
+    def _idle(self) -> float:
+        if not self._win:
+            return 0.0
+        try:
+            import ctypes
+
+            class LASTINPUTINFO(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+            info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
+            ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info))
+            return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
+        except Exception:
+            return 0.0
+
+    def _is_locked(self) -> Optional[bool]:
+        if not self._win:
+            return None
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            desk = user32.OpenInputDesktop(0, False, 0x0100)  # DESKTOP_SWITCHDESKTOP
+            if not desk:
+                return True
+            ok = user32.SwitchDesktop(desk)
+            user32.CloseDesktop(desk)
+            return not ok
+        except Exception:
+            return None
+
+    def poll(self) -> None:
+        now_wall, now_mono = time.time(), time.monotonic()
+        jump = (now_wall - self._wall) - (now_mono - self._mono)
+        self._wall, self._mono = now_wall, now_mono
+        if jump > 30:
+            self.write(f"wake from sleep? (wall clock +{jump:.0f}s)")
+        locked = self._is_locked()
+        if locked != self._locked:
+            prev, self._locked = self._locked, locked
+            if prev is not None:
+                self.write("session locked" if locked else "session unlocked")
+        idle = self._idle()
+        if self._idle_prev > 300 and idle < 5:
+            self.write(f"user back after {self._idle_prev:.0f}s idle")
+        self._idle_prev = idle
+        if now_mono - self._last_write >= DIAG_EVERY_SEC:
+            self.write("tick")
 SLOW_POLLS_MAX = 6  # polls timing out in a row (5 s each) before the simulator counts as gone
 
 
