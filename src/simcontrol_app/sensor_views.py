@@ -36,7 +36,7 @@ _lidar_render_lock = threading.Lock()  # the LiDAR renderer draws into module bu
 class LidarStream:
     """Left drag orbits, right drag pans, the wheel zooms, a double click goes back home (view_area)."""
     RENDER_HZ = 30.0
-    HOME = camera3d.OrbitCamera(distance=35.0, yaw_deg=180.0, pitch_deg=35.0)
+    HOME = camera3d.OrbitCamera(distance=28.0, yaw_deg=180.0, pitch_deg=55.0)
 
     def __init__(self, port: int, tmpl_path: str, on_frame: FrameFn, range_m: float = 50.0) -> None:
         self._on_frame = on_frame
@@ -80,7 +80,12 @@ class LidarStream:
                 continue
             self._shown = packet
             with _lidar_render_lock:
-                rgba = lidar_panel.render_frame(packet.get("points"), self.camera, self.range_m, "Height")
+                pts = packet.get("points")
+                if pts is not None and len(pts):
+                    # Colour by distance from the sensor: on flat ground height colours everything the same
+                    pts = np.array(pts, dtype=np.float32, copy=True)
+                    pts[:, 3] = np.hypot(pts[:, 0], pts[:, 1])
+                rgba = lidar_panel.render_frame(pts, self.camera, self.range_m, "Intensity")
                 img = (rgba.reshape(lidar_panel._CANVAS_H, lidar_panel._CANVAS_W, 4)[:, :, :3] * 255).astype(np.uint8)
             bgr = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
             loss = float(packet.get("chunk_loss", 0.0)) * 100
