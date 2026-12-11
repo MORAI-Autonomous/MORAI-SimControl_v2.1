@@ -26,6 +26,7 @@ from simcontrol_app.send_area import SendArea
 from simcontrol_app.examples_area import ExamplesArea
 from simcontrol_app.replay_area import ReplayArea
 from simcontrol_app.sim_settings import SimSettingsWindow
+from simcontrol_app.recorder import Recorder
 from simcontrol_app.widgets import add_switch
 
 TITLE = "MORAI SimControl"
@@ -84,7 +85,7 @@ def _write_error_log(text: str) -> None:
         pass
 
 
-TB_CTRL_W = 390  # play/pause, stop and the run state, kept at the right edge
+TB_CTRL_W = 490  # play/pause, stop and the run state, kept at the right edge
 TB_HOME_W = 56  # back-to-connection button at the left edge
 
 
@@ -272,6 +273,7 @@ class SimControlApp:
         self.examples_area = ExamplesArea(self.link.call, lambda: self.link.connected)
         self.replay_area = ReplayArea(self.link.call, lambda: self.link.connected)
         self.sim_settings = SimSettingsWindow(self.link.call, lambda: self.link.connected)
+        self.recorder = Recorder(self.link.call, lambda: self.link.connected, self._to_replay_tracks)
         self.summary: Dict[str, Any] = {}
         self.status: Dict[str, Any] = {}
         self.area = "view"
@@ -295,6 +297,7 @@ class SimControlApp:
         with dpg.window(tag="work_win", no_title_bar=True, no_move=True, no_resize=True, show=False):
             self._build_workspace()
         self.sim_settings.build()
+        self.recorder.build()
         dpg.set_primary_window("start_win", True)
 
     def _load_font(self) -> None:
@@ -457,6 +460,9 @@ class SimControlApp:
                         # its length never moves them.
                         dpg.add_button(tag="tb_play", label="▶", width=40, callback=self._play_pause)
                         dpg.add_button(label="■", width=40, callback=lambda: self._control("SCENARIO_ACTION_STOP"))
+                        dpg.add_button(tag="tb_rec", label="● 기록", width=90, callback=self.recorder.open)
+                        with dpg.tooltip("tb_rec"):
+                            dpg.add_text("기록 창 (궤적 …) · 기록 중엔 경과 시간")
                         dpg.add_button(tag="tb_settings", label="설정", width=56, callback=self.sim_settings.open)
                         with dpg.tooltip("tb_settings"):
                             dpg.add_text("시뮬레이션 설정 (Timestep · Flow)")
@@ -574,6 +580,7 @@ class SimControlApp:
         self.send_area.shutdown()
         self.examples_area.shutdown()
         self.replay_area.shutdown()
+        self.recorder.stop()
         self.link.close()
         self.summary, self.status = {}, {}
         dpg.configure_item("btn_connect", label="연결")
@@ -718,6 +725,19 @@ class SimControlApp:
         _run_async(run, lambda _r: log_store.info("재생", action.replace("SCENARIO_ACTION_", "")),
                    lambda e: log_store.error("재생", f"{action} 실패: {e}"))
 
+    def _tick_rec_button(self) -> None:
+        rec = self.recorder.recording
+        label = f"● {int(self.recorder.elapsed()) // 60}:{int(self.recorder.elapsed()) % 60:02d}" if rec else "● 기록"
+        if label != dpg.get_item_label("tb_rec"):
+            dpg.configure_item("tb_rec", label=label)
+        if rec != getattr(self, "_rec_shown", None):
+            self._rec_shown = rec
+            dpg.bind_item_theme("tb_rec", "th_danger" if rec else 0)
+
+    def _to_replay_tracks(self, pairs: list) -> None:
+        self.replay_area.load_tracks(pairs)
+        self._select_area("replay")
+
     def _play_pause(self) -> None:
         # START also resumes a paused run (see _control)
         playing = self.status.get("state") == "SCENARIO_STATE_PLAYING"
@@ -804,6 +824,8 @@ class SimControlApp:
                 self.send_area.tick(self.area == "send")
                 self.examples_area.tick(self.area == "examples")
                 self.replay_area.tick(self.area == "replay")
+                self.recorder.tick()
+                self._tick_rec_button()
             except Exception:
                 text = traceback.format_exc()
                 if text != last_error:
@@ -817,6 +839,7 @@ class SimControlApp:
         self.send_area.shutdown()
         self.examples_area.shutdown()
         self.replay_area.shutdown()
+        self.recorder.stop()
         self.link.close()
         dpg.destroy_context()
 
