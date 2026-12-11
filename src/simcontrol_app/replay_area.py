@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional
 import dearpygui.dearpygui as dpg
 
 from simcontrol_app import log_store
+from simcontrol_app.sim_checks import refuse_if_client_stepping
 from simcontrol_app.widgets import browse_file
 from utils import ui_queue
 
@@ -386,6 +387,12 @@ class ReplayArea:
             return
         if not self._is_connected():
             log_store.warn("재현", "시뮬레이터에 연결되어 있지 않습니다")
+            return
+        stepped_fp = self.tab == "fp" and dpg.get_value("rp_fp_mode") != "시간 열대로"
+        if not stepped_fp and refuse_if_client_stepping(
+                self._call, "재현", "궤적 재생" if self.tab == "tp" else "제어값 재생 (시간 열대로)"):
+            dpg.set_value("rp_error", "client stepping 중에는 이 재생을 할 수 없습니다 · 상단 [설정] 에서 끄세요"
+                          + (" (제어값 재생은 '한 스텝에 한 행' 으로 가능)" if self.tab == "fp" else ""))
             return
         try:
             self.player = self._make_fp() if self.tab == "fp" else self._make_tp()

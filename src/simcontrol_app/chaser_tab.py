@@ -17,6 +17,7 @@ import numpy as np
 
 from autonomous_driving.control.pid import Pid
 from simcontrol_app import log_store
+from simcontrol_app.sim_checks import refuse_if_client_stepping
 from transport.proto_client import ProtoCallError
 from utils import ui_queue
 
@@ -236,6 +237,8 @@ class ChaserTab:
         chaser, target = dpg.get_value("cs_chaser"), dpg.get_value("cs_target")
         if not self._is_connected() or not chaser or not target:
             log_store.warn("예제", "추격 차량과 대상을 고르세요")
+            return
+        if refuse_if_client_stepping(self._call, "예제", "Chaser"):
             return
         if chaser == target:
             log_store.warn("예제", "추격 차량과 대상이 같습니다")
