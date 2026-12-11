@@ -76,7 +76,29 @@ def render_3d(width: int, height: int, camera, range_m: float, xyz: Optional[np.
     return img
 
 
-VIEWS_3D = ["3D", "위", "앞", "옆"]   # common View Types of the point views (LiDAR, radar)
+def annotate_3d(img: np.ndarray, camera, range_m: float, caption: str = "") -> None:
+    """Guide text over a 3D view: ring distances, the forward / left directions and a caption (ASCII only)."""
+    h, w = img.shape[:2]
+    font = 0.38 + 0.12 * min(2.0, h / 400)
+    label = (150, 155, 165)
+    anchors = [((r, 0.0, 0.0), f"{r:g} m") for r in (range_m / 4, range_m / 2, range_m * 3 / 4, range_m)]
+    anchors += [((range_m * 1.06, 0.0, 0.0), "FRONT +x"), ((0.0, range_m * 1.06, 0.0), "LEFT +y"),
+                ((0.0, -range_m * 1.06, 0.0), "RIGHT")]
+    xyz = np.array([a for a, _t in anchors], dtype=np.float32)
+    sx, sy, _depth, keep = camera3d.project(xyz, camera, w, h)
+    texts = [t for (_a, t), k in zip(anchors, keep) if k]
+    for x, y, text in zip(sx, sy, texts):
+        bold = text[0].isalpha()
+        cv2.putText(img, text, (int(x) + 4, int(y) - 4), cv2.FONT_HERSHEY_SIMPLEX, font * (1.0 if bold else 0.9),
+                    (210, 210, 215) if bold else label, 1, cv2.LINE_AA)
+    if caption:
+        cv2.putText(img, caption, (10, 20), cv2.FONT_HERSHEY_SIMPLEX, font * 0.9, (200, 200, 205), 1, cv2.LINE_AA)
+    cv2.putText(img, "drag: orbit   right drag: pan   wheel: zoom   double click: reset", (10, h - 10),
+                cv2.FONT_HERSHEY_SIMPLEX, font * 0.8, (110, 115, 125), 1, cv2.LINE_AA)
+
+
+VIEWS_3D = ["3D", "위", "앞", "옆"]
+ASCII_NAMES = {"위": "Top", "앞": "Front", "옆": "Side", "거리": "distance", "높이": "height", "강도": "intensity"}   # common View Types of the point views (LiDAR, radar)
 LIDAR_COLORS = ["거리", "높이", "강도"]
 
 
@@ -191,6 +213,9 @@ class LidarStream:
                     colors = turbo(dist[inside], 0.0, self.range_m)
             w, h = self.size
             bgr = render_3d(w, h, self.camera, self.range_m, xyz, colors, dot=2 if h > 400 else 1)
+            shown = 0 if xyz is None else len(xyz)
+            annotate_3d(bgr, self.camera, self.range_m, f"{ASCII_NAMES.get(self.view, self.view)}  |  {shown:,} points  |  range {self.range_m:g} m"
+                        f"  |  color: {ASCII_NAMES.get(self.color, self.color)}")
             loss = float(packet.get("chunk_loss", 0.0)) * 100
             extra = f"점 {int(packet.get('point_count', 0)):,} · 손실 {loss:.1f}%"
             self._on_frame(bgr, extra)
@@ -396,11 +421,11 @@ class RadarStream:
         cv2.drawMarker(img, (ox, oy), (230, 230, 230), cv2.MARKER_TRIANGLE_UP, 14, 2)
         return img
 
-    def _legend(self, img: np.ndarray, entries: List[tuple]) -> None:
+    def _legend(self, img: np.ndarray, entries: List[tuple], x0: Optional[int] = None, y0: int = 22) -> None:
         """Colour key in the top left corner (cv2 text is ASCII only)."""
         font = 0.35 + 0.15 * min(2.0, self.H / 400)
         line = int(18 * font / 0.45)
-        x0, y0 = self.MARGIN_L + 10, 22
+        x0 = self.MARGIN_L + 10 if x0 is None else x0
         w = max(cv2.getTextSize(t, cv2.FONT_HERSHEY_SIMPLEX, font, 1)[0][0] for t, _c in entries) + 34
         cv2.rectangle(img, (x0, y0), (x0 + w, y0 + line * len(entries) + 8), (36, 38, 46), -1)
         cv2.rectangle(img, (x0, y0), (x0 + w, y0 + line * len(entries) + 8), (70, 75, 90), 1)
@@ -461,6 +486,12 @@ class RadarStream:
             for x, y, v in zip(sx, sy, dop[keep]):
                 color = doppler_bgr(float(v)) if self.detections else (80, 220, 245)
                 cv2.circle(img, (int(x), int(y)), r if self.detections else r * 2, color, -1, cv2.LINE_AA)
+        kind = "detections" if self.detections else "objects"
+        annotate_3d(img, self.camera, self.range_m, f"{ASCII_NAMES.get(self.mode, self.mode)}  |  {len(pts)} {kind} in range {self.range_m:g} m")
+        if self.detections:
+            self._legend(img, [("away  (doppler > +0.3)", doppler_bgr(1.0)),
+                               ("approach  (< -0.3)", doppler_bgr(-1.0)), ("about 0", doppler_bgr(0.0))],
+                         x0=10, y0=32)
         return img
 
     def list_table(self, limit: int = 200) -> tuple:
