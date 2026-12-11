@@ -161,6 +161,7 @@ class View:
     bad: int = 0
     vtype: str = ""
     ctype: str = ""
+    chart_hidden: bool = False
 
     def tag(self, suffix: str) -> str:
         return f"view{self.index}_{suffix}"
@@ -344,6 +345,8 @@ class ViewArea:
                 dpg.add_text("View", color=C_FAINT)
                 dpg.add_combo([], tag=f"view{i}_vtype", width=120,
                               callback=lambda s, a, u: self._set_vtype(u, a), user_data=i)
+                dpg.add_button(tag=f"view{i}_cbtn", label="차트 숨기기",
+                               callback=lambda s, a, u: self._toggle_chart(u), user_data=i)
                 dpg.add_button(label="x", width=30, callback=lambda s, a, u: self.close_view(u), user_data=i)
             dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225)
             with dpg.table(tag=f"view{i}_tbl", header_row=True, row_background=True, scrollY=True,
@@ -471,6 +474,12 @@ class ViewArea:
             rx.redraw()
         elif isinstance(rx, sensor_views.LidarStream):
             rx.set_top(vtype == "위")
+
+    def _toggle_chart(self, slot: int) -> None:
+        view = self.views[slot]
+        if view is not None:
+            view.chart_hidden = not view.chart_hidden
+            self._apply_views()
 
     def _set_ctype(self, slot: int, ctype: str) -> None:
         view = self.views[slot]
@@ -738,7 +747,7 @@ class ViewArea:
             dpg.configure_item(f"view{slot}_box", show=True, width=box_w, height=box_h)
             view = self.views[slot]
             is_cam = view.stream.is_image
-            chart = view.ctype != CHART_NONE
+            chart = view.ctype != CHART_NONE and not view.chart_hidden
             chart_h = int(inner_h * CHART_SHARE) if chart else 0
             img_w, img_h = inner_w, max(40, inner_h - chart_h - (TYPE_ROW_H if chart else 0))
             dpg.configure_item(f"view{slot}_img", width=img_w, height=img_h, show=is_cam)
@@ -747,7 +756,8 @@ class ViewArea:
             if isinstance(view.receiver, sensor_views.RadarStream):
                 view.receiver.aspect = img_w / img_h
             dpg.configure_item(f"view{slot}_tbl", height=img_h, show=not is_cam)
-            dpg.configure_item(f"view{slot}_crow", show=True)
+            dpg.configure_item(f"view{slot}_crow", show=not view.chart_hidden)
+            dpg.configure_item(f"view{slot}_cbtn", label="차트 보기" if view.chart_hidden else "차트 숨기기")
             dpg.configure_item(f"view{slot}_plot", height=chart_h, show=chart and view.ctype != CHART_LIST)
             dpg.configure_item(f"view{slot}_list", height=chart_h, show=view.ctype == CHART_LIST)
             self.views[slot].name_px = int((box_w - 40) * NAME_COL_SHARE) - 20
@@ -784,7 +794,7 @@ class ViewArea:
                 late = stats.get("late", 0)
                 dpg.set_value(view.tag("rate"), f"{stats['rate']:.1f} Hz" + (" · 정지" if view.frozen else ""))
                 dpg.configure_item(view.tag("dot"), color=C_WARN if late or stats["age"] > 1.0 else C_PASS)
-            if view.ctype != CHART_NONE:
+            if view.ctype != CHART_NONE and not view.chart_hidden:
                 self._update_chart(view, stats)
             if view.index == self.selected:
                 self._fill_inspector(view, stats)
