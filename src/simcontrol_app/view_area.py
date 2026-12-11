@@ -382,6 +382,7 @@ class ViewArea:
                               callback=lambda s, a, u: self._set_vtype(u, a), user_data=i)
                 dpg.add_button(tag=f"view{i}_cbtn", label="차트 숨기기",
                                callback=lambda s, a, u: self._toggle_chart(u), user_data=i)
+                dpg.add_spacer(tag=f"view{i}_hsp", width=4)  # pushes x to the right edge (tick)
                 dpg.add_button(label="x", width=30, callback=lambda s, a, u: self.close_view(u), user_data=i)
             dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225)
             with dpg.table(tag=f"view{i}_tbl", header_row=True, row_background=True, scrollY=True,
@@ -510,6 +511,16 @@ class ViewArea:
         rx = view.receiver
         if isinstance(rx, (sensor_views.RadarStream, sensor_views.LidarStream)):
             rx.set_view(vtype)
+
+    def _align_close(self, slot: int) -> None:
+        """Keep the x button at the right edge of the view's header (needs the drawn item sizes)."""
+        box, cb = f"view{slot}_box", f"view{slot}_cbtn"
+        if not (dpg.is_item_shown(box) and dpg.is_item_visible(cb)):
+            return
+        used = dpg.get_item_rect_max(cb)[0] - dpg.get_item_rect_min(box)[0]
+        width = int(dpg.get_item_rect_size(box)[0] - used - 30 - 30)
+        if width != dpg.get_item_width(f"view{slot}_hsp"):
+            dpg.configure_item(f"view{slot}_hsp", width=max(4, width))
 
     def _toggle_chart(self, slot: int) -> None:
         view = self.views[slot]
@@ -854,6 +865,7 @@ class ViewArea:
                 late = stats.get("late", 0)
                 dpg.set_value(view.tag("rate"), f"{stats['rate']:.1f} Hz" + (" · 정지" if view.frozen else ""))
                 dpg.configure_item(view.tag("dot"), color=C_WARN if late or stats["age"] > 1.0 else C_PASS)
+            self._align_close(view.index)
             if view.ctype != CHART_NONE and not view.chart_hidden:
                 self._update_chart(view, stats)
             if view.index == self.selected:
