@@ -55,13 +55,13 @@ class PlaceTab:
                     dpg.add_button(label="새로 고침", callback=self.refresh)
                 dpg.add_text("", tag="pt_cat_note", color=C_FAINT, wrap=LEFT_W - 20)
                 dpg.add_text("종류", color=C_MUTED)
-                dpg.add_combo([label for _, label in TYPES], tag="pt_type", default_value="차량",
-                              width=-1, callback=lambda: self._fill_models())
+                dpg.add_radio_button([label for _, label in TYPES], tag="pt_type", default_value="차량",
+                                     horizontal=True, callback=lambda: self._fill_models())
                 dpg.add_text("모델", color=C_MUTED)
                 dpg.add_combo([], tag="pt_model", width=-1)
                 with dpg.group(tag="pt_vehicle_opts"):
                     dpg.add_text("Control Source (누가 운전하나)", color=C_MUTED)
-                    dpg.add_combo(CONTROL_SOURCES, tag="pt_cs", default_value="INTERNAL_AI", width=-1)
+                    dpg.add_radio_button(CONTROL_SOURCES, tag="pt_cs", default_value="INTERNAL_AI")
                     dpg.add_text("EXTERNAL_AD 로 만들면 보내기 > 차량 제어로 움직일 수 있습니다 "
                                  "(제어 수신 네트워크는 따로 필요).", color=C_FAINT, wrap=LEFT_W - 20)
                 with dpg.group(horizontal=True):
