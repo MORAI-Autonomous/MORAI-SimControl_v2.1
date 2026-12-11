@@ -319,10 +319,25 @@ class RadarStream:
 
     @property
     def _scale(self) -> float:
-        return (self.H - self.MARGIN_B) * 0.92 / self.range_m
+        # Range ahead plus one grid step behind the sensor
+        return (self.H - self.MARGIN_B) * 0.94 / (self.range_m + self._back_m)
+
+    @property
+    def _back_m(self) -> float:
+        """Distance shown behind the sensor: a round value near 15 % of the range (50 m -> 10 m)."""
+        for v in (1, 2, 5, 10, 20, 50, 100, 200, 500):
+            if v >= self.range_m * 0.15:
+                return float(v)
+        return 1000.0
+
+    @property
+    def _grid_step(self) -> float:
+        return self._nice_step((self.H - self.MARGIN_B) * 0.94 / (self.range_m * 1.2))
 
     def _origin(self) -> tuple:
-        return (self.MARGIN_L + (self.W - self.MARGIN_L) // 2, self.H - self.MARGIN_B - 8)
+        # The bottom edge is one grid step behind the sensor (e.g. -10 m), so the sensor sits a bit above it
+        back = self._back_m * self._scale
+        return (self.MARGIN_L + (self.W - self.MARGIN_L) // 2, int(self.H - self.MARGIN_B - back))
 
     def _to_px(self, forward: float, left: float) -> tuple:
         ox, oy = self._origin()
@@ -342,12 +357,18 @@ class RadarStream:
         font = 0.35 + 0.15 * min(2.0, self.H / 400)
         grid, axis, label = (40, 44, 52), (75, 80, 95), (140, 145, 155)
         left_px, bottom_px = self.MARGIN_L, self.H - self.MARGIN_B
-        step = self._nice_step(scale)
+        step = self._grid_step
         # Lateral extent ends on a whole tick on both sides, so the end labels sit at the plot edges
         px_step = step * scale
         kmax = max(1, int(min(ox - left_px, self.W - 20 - ox) // px_step))
         x_lo, x_hi = int(ox - kmax * px_step), int(ox + kmax * px_step)
         # Grid: forward lines (horizontal) and lateral lines (vertical), labelled on the axes
+        # Bottom edge label (behind the sensor, e.g. -10), then the grid from 0 forward
+        bottom_px = self.H - self.MARGIN_B
+        text = f"{-self._back_m:g}"
+        fw = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font * 0.9, 1)[0][0]
+        cv2.putText(img, text, (x_lo - fw - 6, bottom_px + 5), cv2.FONT_HERSHEY_SIMPLEX, font * 0.9, label, 1,
+                    cv2.LINE_AA)
         k = 0
         while True:
             y = int(oy - k * step * scale)
@@ -381,7 +402,8 @@ class RadarStream:
         r_step = self.range_m / 4
         r = r_step
         while r <= self.range_m + 1e-6:
-            cv2.circle(img, (ox, oy), int(r * scale), (60, 66, 80), 1, cv2.LINE_AA)
+            # Front half only: the radar looks forward, and the full ring would cross the lateral labels
+            cv2.ellipse(img, (ox, oy), (int(r * scale),) * 2, 0, 180, 360, (60, 66, 80), 1, cv2.LINE_AA)
             cv2.putText(img, f"{r:g} m", (ox + 4, oy - int(r * scale) + 14), cv2.FONT_HERSHEY_SIMPLEX, font * 0.85,
                         (110, 115, 125), 1, cv2.LINE_AA)
             r += r_step
