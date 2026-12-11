@@ -84,11 +84,13 @@ def camera_for(view: str, range_m: float) -> "camera3d.OrbitCamera":
     """Camera of a common View Type; "3D" looks from behind and above."""
     d = max(10.0, range_m)
     if view == "위":
-        return camera3d.OrbitCamera(distance=d * 1.9, yaw_deg=180.0, pitch_deg=89.0)
+        # Just far enough for the range circle to fill the height (60 deg vertical field of view)
+        return camera3d.OrbitCamera(distance=d / math.tan(math.radians(30.0)) * 1.05, yaw_deg=180.0, pitch_deg=89.0)
+    # Front / side from slightly above: level, a flat scan collapses into one line
     if view == "앞":
-        return camera3d.OrbitCamera(distance=d * 1.2, yaw_deg=0.0, pitch_deg=5.0)
+        return camera3d.OrbitCamera(distance=d * 0.9, yaw_deg=0.0, pitch_deg=18.0)
     if view == "옆":
-        return camera3d.OrbitCamera(distance=d * 1.2, yaw_deg=270.0, pitch_deg=5.0)
+        return camera3d.OrbitCamera(distance=d * 0.9, yaw_deg=270.0, pitch_deg=18.0)
     return camera3d.OrbitCamera(distance=d * 0.6, yaw_deg=180.0, pitch_deg=55.0)
 
 
