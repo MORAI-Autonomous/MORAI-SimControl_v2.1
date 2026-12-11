@@ -362,6 +362,9 @@ class SimControlApp:
         with dpg.theme(tag="th_rec_icon"):
             with dpg.theme_component(dpg.mvButton):
                 dpg.add_theme_color(dpg.mvThemeCol_Text, (235, 70, 70))
+        with dpg.theme(tag="th_play_icon"):
+            with dpg.theme_component(dpg.mvButton):
+                dpg.add_theme_color(dpg.mvThemeCol_Text, (80, 200, 120))
         with dpg.theme(tag="th_selected"):
             with dpg.theme_component(dpg.mvButton):
                 dpg.add_theme_color(dpg.mvThemeCol_Button, C_ACCENT)
@@ -462,6 +465,7 @@ class SimControlApp:
                         # Play and pause share one button (▶ / ||); the state text sits after the buttons so
                         # its length never moves them.
                         dpg.add_button(tag="tb_play", label="▶", width=40, callback=self._play_pause)
+                        dpg.bind_item_theme("tb_play", "th_play_icon")
                         dpg.add_button(label="■", width=40, callback=lambda: self._control("SCENARIO_ACTION_STOP"))
                         dpg.add_button(tag="tb_rec", label="●", width=40, callback=self.recorder.open)
                         dpg.bind_item_theme("tb_rec", "th_rec_icon")
@@ -691,7 +695,9 @@ class SimControlApp:
         dpg.set_value("tb_state", f"{mode} · {label}" if mode else label)
         dpg.configure_item("tb_state", color=color)
         dpg.configure_item("tb_dot", color=color)
-        dpg.configure_item("tb_play", label="||" if state == "SCENARIO_STATE_PLAYING" else "▶")
+        playing = state == "SCENARIO_STATE_PLAYING"
+        dpg.configure_item("tb_play", label="||" if playing else "▶")
+        dpg.bind_item_theme("tb_play", 0 if playing else "th_play_icon")
         self.send_area.place.on_status(status)
         self.examples_area.on_status(status)
         self.replay_area.on_status(status)
