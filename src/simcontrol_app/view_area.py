@@ -382,8 +382,6 @@ class ViewArea:
                               callback=lambda s, a, u: self._set_vtype(u, a), user_data=i)
                 dpg.add_button(tag=f"view{i}_cbtn", label="차트 숨기기",
                                callback=lambda s, a, u: self._toggle_chart(u), user_data=i)
-                dpg.add_spacer(tag=f"view{i}_hsp", width=4)  # pushes x to the right edge (tick)
-                dpg.add_button(label="x", width=30, callback=lambda s, a, u: self.close_view(u), user_data=i)
             dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225)
             with dpg.table(tag=f"view{i}_tbl", header_row=True, row_background=True, scrollY=True,
                            policy=dpg.mvTable_SizingStretchProp, height=225, show=False):
@@ -404,6 +402,10 @@ class ViewArea:
                     dpg.add_line_series([], [], tag=f"view{i}_s3")
             dpg.add_table(tag=f"view{i}_list", header_row=True, row_background=True, scrollY=True,
                           policy=dpg.mvTable_SizingStretchSame, height=120, show=False, borders_innerV=True)
+            # Last child, placed at a fixed spot at the right edge (_apply_views): text changes in the
+            # header cannot move it
+            dpg.add_button(tag=f"view{i}_close", label="x", width=30,
+                           callback=lambda s, a, u: self.close_view(u), user_data=i)
             with dpg.item_handler_registry(tag=f"view{i}_handlers"):
                 dpg.add_item_clicked_handler(callback=lambda s, a, u: self.select(u), user_data=i)
             dpg.bind_item_handler_registry(f"view{i}_img", f"view{i}_handlers")
@@ -515,19 +517,6 @@ class ViewArea:
         rx = view.receiver
         if isinstance(rx, (sensor_views.RadarStream, sensor_views.LidarStream)):
             rx.set_view(vtype)
-
-    def _align_close(self, slot: int) -> None:
-        """Keep the x button at the right edge of the view's header (needs the drawn item sizes)."""
-        box, cb = f"view{slot}_box", f"view{slot}_cbtn"
-        # Child windows report no rect_min; their position and the button's rect do
-        cb_state = dpg.get_item_state(cb)
-        if not dpg.is_item_shown(box) or "rect_max" not in cb_state:
-            return
-        box_x = dpg.get_item_pos(box)[0]
-        used = cb_state["rect_max"][0] - box_x
-        width = int(dpg.get_item_width(box) - used - 30 - 30)
-        if width != dpg.get_item_width(f"view{slot}_hsp"):
-            dpg.configure_item(f"view{slot}_hsp", width=max(4, width))
 
     def _toggle_chart(self, slot: int) -> None:
         view = self.views[slot]
@@ -829,6 +818,7 @@ class ViewArea:
             row = pos // cols
             dpg.move_item(f"view{slot}_box", parent=f"va_row{row}")
             dpg.configure_item(f"view{slot}_box", show=True, width=box_w, height=box_h)
+            dpg.set_item_pos(f"view{slot}_close", [box_w - 30 - 12, 8])
             view = self.views[slot]
             is_cam = view.stream.is_image
             chart = view.ctype != CHART_NONE and not view.chart_hidden
@@ -883,10 +873,6 @@ class ViewArea:
                 late = stats.get("late", 0)
                 dpg.set_value(view.tag("rate"), f"{stats['rate']:.1f} Hz" + (" · 정지" if view.frozen else ""))
                 dpg.configure_item(view.tag("dot"), color=C_WARN if late or stats["age"] > 1.0 else C_PASS)
-            try:
-                self._align_close(view.index)
-            except Exception:
-                pass  # cosmetic; never stop the refresh
             if view.ctype != CHART_NONE and not view.chart_hidden:
                 self._update_chart(view, stats)
             if view.index == self.selected:
