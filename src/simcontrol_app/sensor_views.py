@@ -320,24 +320,15 @@ class RadarStream:
     @property
     def _scale(self) -> float:
         # Range ahead plus one grid step behind the sensor
-        return (self.H - self.MARGIN_B) * 0.94 / (self.range_m + self._back_m)
-
-    @property
-    def _back_m(self) -> float:
-        """Distance shown behind the sensor: a round value near 15 % of the range (50 m -> 10 m)."""
-        for v in (1, 2, 5, 10, 20, 50, 100, 200, 500):
-            if v >= self.range_m * 0.15:
-                return float(v)
-        return 1000.0
+        return (self.H - self.MARGIN_B) * 0.94 / self.range_m
 
     @property
     def _grid_step(self) -> float:
-        return self._nice_step((self.H - self.MARGIN_B) * 0.94 / (self.range_m * 1.2))
+        return self._nice_step((self.H - self.MARGIN_B) * 0.94 / (self.range_m))
 
     def _origin(self) -> tuple:
-        # The bottom edge is one grid step behind the sensor (e.g. -10 m), so the sensor sits a bit above it
-        back = self._back_m * self._scale
-        return (self.MARGIN_L + (self.W - self.MARGIN_L) // 2, int(self.H - self.MARGIN_B - back))
+        # The sensor sits on the bottom edge (forward 0)
+        return (self.MARGIN_L + (self.W - self.MARGIN_L) // 2, self.H - self.MARGIN_B)
 
     def _to_px(self, forward: float, left: float) -> tuple:
         ox, oy = self._origin()
@@ -363,12 +354,7 @@ class RadarStream:
         kmax = max(1, int(min(ox - left_px, self.W - 20 - ox) // px_step))
         x_lo, x_hi = int(ox - kmax * px_step), int(ox + kmax * px_step)
         # Grid: forward lines (horizontal) and lateral lines (vertical), labelled on the axes
-        # Bottom edge label (behind the sensor, e.g. -10), then the grid from 0 forward
         bottom_px = self.H - self.MARGIN_B
-        text = f"{-self._back_m:g}"
-        fw = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font * 0.9, 1)[0][0]
-        cv2.putText(img, text, (x_lo - fw - 6, bottom_px + 5), cv2.FONT_HERSHEY_SIMPLEX, font * 0.9, label, 1,
-                    cv2.LINE_AA)
         k = 0
         while True:
             y = int(oy - k * step * scale)
