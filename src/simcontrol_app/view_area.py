@@ -23,6 +23,7 @@ from receivers.camera_sensor_receiver import CameraSensorReceiver, draw_bbox_ove
 from simcontrol_app import log_store
 from simcontrol_app.message_receiver import MessageReceiver
 from simcontrol_app import sensor_views
+from utils import camera3d
 from utils import ui_queue
 from utils.project_paths import ROOT_DIR
 from utils.template_paths import resolve_template_path
@@ -174,6 +175,7 @@ class ViewArea:
             blank = [0.0] * (TEX_W * TEX_H * 4)
             for i in range(MAX_VIEWS):
                 dpg.add_dynamic_texture(TEX_W, TEX_H, blank, tag=f"view{i}_tex")
+        self._install_lidar_mouse()
         with dpg.group(parent=parent, tag="va_outer", horizontal=True):
             with dpg.child_window(tag="va_left", border=False):
                 with dpg.group(horizontal=True):
@@ -231,6 +233,59 @@ class ViewArea:
                 with dpg.table_row():
                     dpg.add_text(key, color=C_FAINT, tag=f"{prefix}k{n}")
                     dpg.add_text("-", tag=f"{prefix}{n}")
+
+    def _install_lidar_mouse(self) -> None:
+        self._drag_slot: Optional[int] = None
+        self._drag_prev = (0.0, 0.0)
+        with dpg.handler_registry():
+            dpg.add_mouse_drag_handler(button=dpg.mvMouseButton_Left, threshold=1,
+                                       callback=lambda s, a: self._lidar_drag(a, "orbit"))
+            dpg.add_mouse_drag_handler(button=dpg.mvMouseButton_Right, threshold=1,
+                                       callback=lambda s, a: self._lidar_drag(a, "pan"))
+            dpg.add_mouse_release_handler(callback=lambda: setattr(self, "_drag_slot", None))
+            dpg.add_mouse_wheel_handler(callback=lambda s, a: self._lidar_wheel(a))
+            dpg.add_mouse_double_click_handler(button=dpg.mvMouseButton_Left,
+                                               callback=lambda: self._lidar_reset())
+
+    def _hovered_lidar(self) -> Optional[View]:
+        for v in self.views:
+            if v is not None and isinstance(v.receiver, sensor_views.LidarStream) \
+                    and dpg.is_item_shown(v.tag("img")) and dpg.is_item_hovered(v.tag("img")):
+                return v
+        return None
+
+    def _lidar_drag(self, app_data: Any, kind: str) -> None:
+        _, ax, ay = app_data
+        if self._drag_slot is None:
+            v = self._hovered_lidar()
+            if v is None:
+                return
+            self._drag_slot, self._drag_prev = v.index, (0.0, 0.0)
+        v = self.views[self._drag_slot]
+        if v is None or not isinstance(v.receiver, sensor_views.LidarStream):
+            return
+        dx, dy = ax - self._drag_prev[0], ay - self._drag_prev[1]
+        self._drag_prev = (ax, ay)
+        rx = v.receiver
+        # Screen pixels to canvas pixels: the image is drawn img_h tall for a canvas of CANVAS_H
+        k = sensor_views.LIDAR_CANVAS_H / max(1, getattr(v, "img_h", sensor_views.LIDAR_CANVAS_H))
+        if kind == "orbit":
+            rx.camera = rx.camera.orbit(*camera3d.drag_to_orbit(dx, dy))
+        else:
+            rx.camera = rx.camera.pan(camera3d.pan_world_delta(dx * k, dy * k, rx.camera,
+                                                               sensor_views.LIDAR_CANVAS_H))
+        rx.redraw()
+
+    def _lidar_wheel(self, delta: Any) -> None:
+        v = self._hovered_lidar()
+        if v is not None:
+            v.receiver.camera = v.receiver.camera.zoom(camera3d.wheel_to_zoom(delta))
+            v.receiver.redraw()
+
+    def _lidar_reset(self) -> None:
+        v = self._hovered_lidar()
+        if v is not None:
+            v.receiver.reset_camera()
 
     def _build_view_frame(self, i: int) -> None:
         with dpg.child_window(tag=f"view{i}_box", width=420, height=280, border=True, show=False):
@@ -476,11 +531,21 @@ class ViewArea:
         view.last_frame = frame
         view.src_size = f"{w}×{h}"
         view.extra = extra
-        scale = min(TEX_W / max(1, w), TEX_H / max(1, h), 1.0)
-        tw, th = max(1, int(w * scale)), max(1, int(h * scale))
+        # The texture region used has the cell's aspect; the frame is centred in it (letterbox)
+        box_aspect = getattr(view, "box_aspect", 16 / 9)
+        if box_aspect >= TEX_W / TEX_H:
+            cw, ch = TEX_W, max(1, int(TEX_W / box_aspect))
+        else:
+            cw, ch = max(1, int(TEX_H * box_aspect)), TEX_H
+        scale = min(cw / max(1, w), ch / max(1, h))
+        fw, fh = max(1, int(w * scale)), max(1, int(h * scale))
+        ox, oy = (cw - fw) // 2, (ch - fh) // 2
         canvas = np.zeros((TEX_H, TEX_W, 4), dtype=np.float32)
-        canvas[:th, :tw, :] = cv2.cvtColor(cv2.resize(frame, (tw, th), interpolation=cv2.INTER_AREA),
-                                           cv2.COLOR_BGR2RGBA).astype(np.float32) / 255.0
+        canvas[:, :, 3] = 1.0
+        interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
+        canvas[oy:oy + fh, ox:ox + fw, :] = cv2.cvtColor(cv2.resize(frame, (fw, fh), interpolation=interp),
+                                                         cv2.COLOR_BGR2RGBA).astype(np.float32) / 255.0
+        tw, th = cw, ch
         data = canvas.ravel()
         ui_queue.post(lambda v=view, d=data, a=tw / th: self._show_frame(v, d, a, tw, th))
 
@@ -531,14 +596,8 @@ class ViewArea:
         grid_h = left_h - 60 - sources_h
         box_w = int((grid_w - 24 - 8 * (cols - 1)) / cols)
         box_h = int(max(160, (grid_h - 8 * (rows - 1)) / rows))
-        img_w = box_w - 20
-        img_h = box_h - 56
-        # Keep 16:9 inside the box, and shrink the box to the image so no empty band is left.
-        if img_w * 9 / 16 > img_h:
-            img_w = int(img_h * 16 / 9)
-        else:
-            img_h = int(img_w * 9 / 16)
-        box_h = img_h + 56
+        img_w = max(40, box_w - 20)
+        img_h = max(40, box_h - 56)
         # Rebuild row grouping: slot boxes live in fixed rows; move them to match the layout.
         for i in range(MAX_VIEWS):
             dpg.configure_item(f"view{i}_box", show=False)
@@ -548,6 +607,8 @@ class ViewArea:
             dpg.configure_item(f"view{slot}_box", show=True, width=box_w, height=box_h)
             is_cam = self.views[slot].stream.is_image
             dpg.configure_item(f"view{slot}_img", width=img_w, height=img_h, show=is_cam)
+            self.views[slot].box_aspect = img_w / img_h  # type: ignore[attr-defined]
+            self.views[slot].img_h = img_h  # type: ignore[attr-defined]
             dpg.configure_item(f"view{slot}_tbl", height=img_h, show=not is_cam)
             self.views[slot].name_px = int((box_w - 40) * NAME_COL_SHARE) - 20
             if not is_cam:

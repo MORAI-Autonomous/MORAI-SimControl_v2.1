@@ -29,17 +29,21 @@ SENSOR_TEMPLATES = {TPL_LIDAR: "LiDAR", TPL_RADAR_OBJECTS: "레이더 객체", T
 
 FrameFn = Callable[[np.ndarray, str], None]   # (BGR image, extra text)
 
+LIDAR_CANVAS_H = 600  # panels.lidar_panel canvas height
 _lidar_render_lock = threading.Lock()  # the LiDAR renderer draws into module buffers
 
 
 class LidarStream:
-    RENDER_HZ = 10.0
+    """Left drag orbits, right drag pans, the wheel zooms, a double click goes back home (view_area)."""
+    RENDER_HZ = 30.0
+    HOME = camera3d.OrbitCamera(distance=35.0, yaw_deg=180.0, pitch_deg=35.0)
 
     def __init__(self, port: int, tmpl_path: str, on_frame: FrameFn, range_m: float = 50.0) -> None:
         self._on_frame = on_frame
         self.range_m = range_m
-        self.camera = camera3d.OrbitCamera(distance=70.0, yaw_deg=200.0, pitch_deg=40.0)
+        self.camera = self.HOME
         self._latest: Optional[dict] = None
+        self._shown: Optional[dict] = None  # last packet, drawn again when the camera moves
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._rx = LidarReceiver(ip="0.0.0.0", port=port, on_packet=self._on_packet, tmpl_path=tmpl_path,
@@ -58,6 +62,15 @@ class LidarStream:
         with self._lock:
             self._latest = packet
 
+    def redraw(self) -> None:
+        with self._lock:
+            if self._latest is None:
+                self._latest = self._shown
+
+    def reset_camera(self) -> None:
+        self.camera = self.HOME
+        self.redraw()
+
     def _render_loop(self) -> None:
         from panels import lidar_panel
         while not self._stop.wait(1.0 / self.RENDER_HZ):
@@ -65,6 +78,7 @@ class LidarStream:
                 packet, self._latest = self._latest, None
             if packet is None:
                 continue
+            self._shown = packet
             with _lidar_render_lock:
                 rgba = lidar_panel.render_frame(packet.get("points"), self.camera, self.range_m, "Height")
                 img = (rgba.reshape(lidar_panel._CANVAS_H, lidar_panel._CANVAS_W, 4)[:, :, :3] * 255).astype(np.uint8)
