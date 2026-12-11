@@ -26,7 +26,8 @@ Depth testing was previously separate, but is now integrated into this panel.
 
 Camera templates are stored under `templates/camera/`.
 
-- `Camera RGB.tmpl`
+- `Camera Compressed.tmpl` (JPEG; was `Camera RGB.tmpl`)
+- `Camera RGB Raw.tmpl` (uncompressed BGRA8)
 - `Camera Depth.tmpl`
 - `Camera Semantic.tmpl`
 - `Camera Instance.tmpl`
@@ -36,7 +37,8 @@ The panel resolves templates by file name through `utils.template_paths`, so the
 
 Legacy names are normalized in the panel when loading saved state:
 
-- `Camera Template.tmpl` -> `Camera RGB.tmpl`
+- `Camera Template.tmpl` -> `Camera Compressed.tmpl`
+- `Camera RGB.tmpl` -> `Camera Compressed.tmpl`
 - `Camera Depth Template.tmpl` -> `Camera Depth.tmpl`
 - `CameraSensorMessageTemplate.tmpl` -> `Camera With 2D_3D Bounding Box.tmpl`
 - `CameraWithBboxMessageTemplate.tmpl` -> `Camera With 2D_3D Bounding Box.tmpl`
