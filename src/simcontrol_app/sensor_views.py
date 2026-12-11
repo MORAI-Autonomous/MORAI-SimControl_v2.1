@@ -94,6 +94,13 @@ def camera_for(view: str, range_m: float) -> "camera3d.OrbitCamera":
     return camera3d.OrbitCamera(distance=d * 0.6, yaw_deg=180.0, pitch_deg=55.0)
 
 
+def class_bgr(class_id: int) -> tuple:
+    """A steady, well separated colour per class id (golden-angle hue)."""
+    hue = int((class_id * 137.508) % 360) // 2
+    bgr = cv2.cvtColor(np.uint8([[[hue, 170, 245]]]), cv2.COLOR_HSV2BGR)[0, 0]
+    return int(bgr[0]), int(bgr[1]), int(bgr[2])
+
+
 def turbo(values: np.ndarray, low: float, high: float) -> np.ndarray:
     gray = np.clip((values - low) * (255.0 / max(high - low, 1e-6)), 0, 255).astype(np.uint8)
     return cv2.applyColorMap(gray.reshape(-1, 1), cv2.COLORMAP_TURBO).reshape(-1, 3)
@@ -308,43 +315,81 @@ class RadarStream:
     def H(self) -> int:  # noqa: N802
         return max(120, int(self.size[1]))
 
+    MARGIN_L, MARGIN_B = 56, 34   # room for the forward / lateral axis labels
+
+    @property
+    def _scale(self) -> float:
+        return (self.H - self.MARGIN_B) * 0.92 / self.range_m
+
+    def _origin(self) -> tuple:
+        return (self.MARGIN_L + (self.W - self.MARGIN_L) // 2, self.H - self.MARGIN_B - 8)
+
     def _to_px(self, forward: float, left: float) -> tuple:
-        scale = (self.H * 0.9) / self.range_m
-        return int(self.W / 2 - left * scale), int(self.H * 0.95 - forward * scale)
+        ox, oy = self._origin()
+        return int(ox - left * self._scale), int(oy - forward * self._scale)
+
+    @staticmethod
+    def _nice_step(scale: float, min_px: float = 60.0) -> float:
+        for step in (1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500):
+            if step * scale >= min_px:
+                return float(step)
+        return 1000.0
 
     def _background(self) -> np.ndarray:
         img = np.full((self.H, self.W, 3), 24, dtype=np.uint8)
-        origin = self._to_px(0.0, 0.0)
-        scale = (self.H * 0.9) / self.range_m
-        step = self.range_m / 4
+        ox, oy = self._origin()
+        scale = self._scale
         font = 0.35 + 0.15 * min(2.0, self.H / 400)
-        r = step
-        while r <= self.range_m + 1e-6:
-            cv2.circle(img, origin, int(r * scale), (55, 60, 70), 1, cv2.LINE_AA)
-            cv2.putText(img, f"{r:g} m", (origin[0] + 4, origin[1] - int(r * scale) + 14),
-                        cv2.FONT_HERSHEY_SIMPLEX, font, (110, 115, 125), 1, cv2.LINE_AA)
-            r += step
-        cv2.line(img, (origin[0], 0), (origin[0], self.H), (45, 50, 60), 1)
-        # Lateral scale along the bottom: left of the sensor is +, as in the list
+        grid, axis, label = (40, 44, 52), (75, 80, 95), (140, 145, 155)
+        left_px, bottom_px = self.MARGIN_L, self.H - self.MARGIN_B
+        step = self._nice_step(scale)
+        # Grid: forward lines (horizontal) and lateral lines (vertical), labelled on the axes
         k = 0
         while True:
-            k += 1
-            dx = int(k * step * scale)
-            if origin[0] - dx < 30:
+            y = int(oy - k * step * scale)
+            if y < 0:
                 break
-            for sign in (1, -1):
-                x = origin[0] - sign * dx
-                cv2.line(img, (x, self.H - 1), (x, self.H - 7), (110, 115, 125), 1)
-                cv2.putText(img, f"{sign * k * step:+g}", (x - 14, self.H - 10), cv2.FONT_HERSHEY_SIMPLEX,
-                            font * 0.9, (110, 115, 125), 1, cv2.LINE_AA)
-        cv2.drawMarker(img, origin, (230, 230, 230), cv2.MARKER_TRIANGLE_UP, 14, 2)
+            cv2.line(img, (left_px, y), (self.W, y), axis if k == 0 else grid, 1)
+            cv2.putText(img, f"{k * step:g}", (6, y + 5), cv2.FONT_HERSHEY_SIMPLEX, font * 0.9, label, 1,
+                        cv2.LINE_AA)
+            k += 1
+        k = 0
+        while True:
+            dx = int(k * step * scale)
+            if ox - dx < left_px and ox + dx > self.W:
+                break
+            for sign in ((1,) if k == 0 else (1, -1)):
+                x = ox - sign * dx
+                if left_px <= x < self.W:
+                    cv2.line(img, (x, 0), (x, bottom_px), axis if k == 0 else grid, 1)
+                    text = f"{sign * k * step:+g}" if k else "0"
+                    tw = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font * 0.9, 1)[0][0]
+                    cv2.putText(img, text, (x - tw // 2, bottom_px + 16), cv2.FONT_HERSHEY_SIMPLEX, font * 0.9,
+                                label, 1, cv2.LINE_AA)
+            k += 1
+        cv2.line(img, (left_px, 0), (left_px, bottom_px), axis, 1)
+        cv2.line(img, (left_px, bottom_px), (self.W, bottom_px), axis, 1)
+        cv2.putText(img, "forward (m)", (6, 14), cv2.FONT_HERSHEY_SIMPLEX, font * 0.85, label, 1, cv2.LINE_AA)
+        t = "lateral (m), left +"
+        tw = cv2.getTextSize(t, cv2.FONT_HERSHEY_SIMPLEX, font * 0.85, 1)[0][0]
+        cv2.putText(img, t, (self.W - tw - 8, self.H - 4), cv2.FONT_HERSHEY_SIMPLEX, font * 0.85, label, 1,
+                    cv2.LINE_AA)
+        # Range rings on top of the grid
+        r_step = self.range_m / 4
+        r = r_step
+        while r <= self.range_m + 1e-6:
+            cv2.circle(img, (ox, oy), int(r * scale), (60, 66, 80), 1, cv2.LINE_AA)
+            cv2.putText(img, f"{r:g} m", (ox + 4, oy - int(r * scale) + 14), cv2.FONT_HERSHEY_SIMPLEX, font * 0.85,
+                        (110, 115, 125), 1, cv2.LINE_AA)
+            r += r_step
+        cv2.drawMarker(img, (ox, oy), (230, 230, 230), cv2.MARKER_TRIANGLE_UP, 14, 2)
         return img
 
     def _legend(self, img: np.ndarray, entries: List[tuple]) -> None:
         """Colour key in the top left corner (cv2 text is ASCII only)."""
         font = 0.35 + 0.15 * min(2.0, self.H / 400)
         line = int(18 * font / 0.45)
-        x0, y0 = 10, 10
+        x0, y0 = self.MARGIN_L + 10, 22
         w = max(cv2.getTextSize(t, cv2.FONT_HERSHEY_SIMPLEX, font, 1)[0][0] for t, _c in entries) + 34
         cv2.rectangle(img, (x0, y0), (x0 + w, y0 + line * len(entries) + 8), (36, 38, 46), -1)
         cv2.rectangle(img, (x0, y0), (x0 + w, y0 + line * len(entries) + 8), (70, 75, 90), 1)
@@ -358,8 +403,9 @@ class RadarStream:
         """Pixel of a point, and whether it lies outside the drawn range (then pinned to the edge)."""
         x, y = self._to_px(forward, left)
         m = 6
-        inside = m <= x < self.W - m and m <= y < self.H - m
-        return (min(max(x, m), self.W - m - 1), min(max(y, m), self.H - m - 1)), not inside
+        x0, y1 = self.MARGIN_L + m, self.H - self.MARGIN_B - m
+        inside = x0 <= x < self.W - m and m <= y < y1
+        return (min(max(x, x0), self.W - m - 1), min(max(y, m), y1)), not inside
 
     def _draw_top(self, view: dict, pts: List[tuple]) -> np.ndarray:
         img = self._background()
@@ -381,7 +427,7 @@ class RadarStream:
             for o in view["objects"]:
                 h = o["classification_color_hash_rgba"]
                 color = ((h >> 8) & 255, (h >> 16) & 255, (h >> 24) & 255) if h else \
-                    palette[o.get("semantic_class_id", 0) % len(palette)]
+                    class_bgr(o.get("semantic_class_id", 0))
                 classes[o.get("semantic_class_id", 0)] = color
                 p, _out = self._clamped(o["center_x_meters"], o["center_y_meters"])
                 bw, bh = int(5 * k), int(8 * k)
