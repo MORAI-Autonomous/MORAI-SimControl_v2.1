@@ -34,7 +34,8 @@ SIDE_MIN_W = 1100
 INSPECT_BELOW_H = 260  # below this width the inspector goes under the views
 INFO_ROWS = ["템플릿", "해상도", "수신 주기", "목표 주기", "포트", "받은 프레임", "마지막 수신", "비고"]
 INTERVAL_ROWS = ["평균", "최소 / 최대", "지터", "목표 이탈"]
-TEX_W, TEX_H = 960, 540
+TEX_W, TEX_H = 960, 540        # first texture of a view; it is remade at the shown size
+TEX_MAX_W, TEX_MAX_H = 1920, 1080
 LETTERBOX_RGBA = (37 / 255, 38 / 255, 46 / 255, 1.0)
 FRAME_RGBA = (90 / 255, 92 / 255, 104 / 255, 1.0)
 DRAW_INTERVAL = 1.0 / 30.0
@@ -204,10 +205,13 @@ class ViewArea:
     # ---- build --------------------------------------------------------------
 
     def build(self, parent: int | str) -> None:
-        with dpg.texture_registry():
+        self.tex_size = [(TEX_W, TEX_H)] * MAX_VIEWS
+        self._tex_gen = 0
+        with dpg.texture_registry(tag="va_texreg"):
             blank = [0.0] * (TEX_W * TEX_H * 4)
             for i in range(MAX_VIEWS):
                 dpg.add_dynamic_texture(TEX_W, TEX_H, blank, tag=f"view{i}_tex")
+        self.tex_tag = [f"view{i}_tex" for i in range(MAX_VIEWS)]
         self._install_lidar_mouse()
         with dpg.group(parent=parent, tag="va_outer", horizontal=True):
             with dpg.child_window(tag="va_left", border=False):
@@ -705,33 +709,47 @@ class ViewArea:
         view.last_frame = frame
         view.src_size = f"{w}×{h}"
         view.extra = extra
-        # The texture region used has the cell's aspect; the frame is centred in it (letterbox)
-        box_aspect = getattr(view, "box_aspect", 16 / 9)
-        if box_aspect >= TEX_W / TEX_H:
-            cw, ch = TEX_W, max(1, int(TEX_W / box_aspect))
-        else:
-            cw, ch = max(1, int(TEX_H * box_aspect)), TEX_H
+        self._post_frame(view, frame)
+
+    def _post_frame(self, view: View, frame: np.ndarray) -> None:
+        """Letterbox the frame into the view's texture (the shown pixel size) and hand it to the UI."""
+        h, w = frame.shape[:2]
+        cw, ch = self.tex_size[view.index]
         scale = min(cw / max(1, w), ch / max(1, h))
         fw, fh = max(1, int(w * scale)), max(1, int(h * scale))
         ox, oy = (cw - fw) // 2, (ch - fh) // 2
         # Letterbox in the panel colour with a thin frame, so a black image (LiDAR) shows its edges
-        canvas = np.empty((TEX_H, TEX_W, 4), dtype=np.float32)
+        canvas = np.empty((ch, cw, 4), dtype=np.float32)
         canvas[:, :] = LETTERBOX_RGBA
         if fw < cw or fh < ch:
             canvas[max(0, oy - 1):oy + fh + 1, max(0, ox - 1):ox + fw + 1] = FRAME_RGBA
         interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
         canvas[oy:oy + fh, ox:ox + fw, :] = cv2.cvtColor(cv2.resize(frame, (fw, fh), interpolation=interp),
                                                          cv2.COLOR_BGR2RGBA).astype(np.float32) / 255.0
-        tw, th = cw, ch
         data = canvas.ravel()
-        ui_queue.post(lambda v=view, d=data, a=tw / th: self._show_frame(v, d, a, tw, th))
+        ui_queue.post(lambda v=view, d=data, size=(cw, ch): self._show_frame(v, d, size))
 
-    def _show_frame(self, view: View, data: np.ndarray, aspect: float, tw: int, th: int) -> None:
-        if self.views[view.index] is not view:
+    def _show_frame(self, view: View, data: np.ndarray, size: tuple) -> None:
+        # A frame made for a texture size that has since changed is dropped
+        if self.views[view.index] is not view or size != self.tex_size[view.index]:
             return
-        dpg.set_value(f"view{view.index}_tex", data)
-        dpg.configure_item(view.tag("img"), uv_max=(tw / TEX_W, th / TEX_H))
-        view.aspect = aspect  # type: ignore[attr-defined]
+        dpg.set_value(self.tex_tag[view.index], data)
+
+    def _ensure_texture(self, slot: int, w: int, h: int) -> None:
+        """Remake the slot's texture at the shown size (capped), so nothing is scaled twice."""
+        k = min(1.0, TEX_MAX_W / max(1, w), TEX_MAX_H / max(1, h))
+        size = (max(16, int(w * k)), max(16, int(h * k)))
+        if size == self.tex_size[slot]:
+            return
+        self._tex_gen += 1
+        tag = f"view{slot}_tex_{self._tex_gen}"
+        dpg.add_dynamic_texture(size[0], size[1], [0.0] * (size[0] * size[1] * 4), tag=tag, parent="va_texreg")
+        dpg.configure_item(f"view{slot}_img", texture_tag=tag)
+        old, self.tex_tag[slot], self.tex_size[slot] = self.tex_tag[slot], tag, size
+        dpg.delete_item(old)
+        view = self.views[slot]
+        if view is not None and view.last_frame is not None:
+            self._post_frame(view, view.last_frame)  # frozen or slow streams show at once
 
     # ---- layout -------------------------------------------------------------
 
@@ -790,11 +808,13 @@ class ViewArea:
             dpg.configure_item(f"view{slot}_img", width=img_w, height=img_h, show=is_cam)
             view.box_aspect = img_w / img_h  # type: ignore[attr-defined]
             view.img_h = img_h  # type: ignore[attr-defined]
+            if is_cam:
+                self._ensure_texture(slot, img_w, img_h)
             if isinstance(view.receiver, (sensor_views.RadarStream, sensor_views.LidarStream)):
-                # Draw at the shown pixel size (capped by the texture) so text and points stay sharp
-                k = min(1.0, TEX_W / img_w, TEX_H / img_h)
-                view.receiver.size = (int(img_w * k), int(img_h * k))
-                view.receiver.redraw()
+                # Draw at the texture size so text and points stay sharp
+                if view.receiver.size != self.tex_size[slot]:
+                    view.receiver.size = self.tex_size[slot]
+                    view.receiver.redraw()
             dpg.configure_item(f"view{slot}_tbl", height=img_h, show=not is_cam)
             dpg.configure_item(f"view{slot}_crow", show=not view.chart_hidden)
             dpg.configure_item(f"view{slot}_cbtn", label="차트 보기" if view.chart_hidden else "차트 숨기기")
