@@ -174,3 +174,32 @@ def _label_color(tag: str, color) -> None:
                 dpg.add_theme_color(dpg.mvThemeCol_Text, color)
                 dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 2, 2)
     dpg.bind_item_theme(tag, theme)
+
+
+def browse_file(target_tag: str, title: str, filetypes: list, on_error: Optional[Callable[[str], None]] = None) -> None:
+    """Open the system's file dialog (tkinter, on its own thread) and put the chosen path into target_tag."""
+    import os
+    import threading
+
+    from utils import ui_queue
+
+    current = (dpg.get_value(target_tag) or "").strip().strip('"')
+    start = os.path.dirname(current) if current else ""
+
+    def worker() -> None:
+        try:
+            import tkinter
+            from tkinter import filedialog
+            root = tkinter.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+            path = filedialog.askopenfilename(parent=root, title=title, initialdir=start or None,
+                                              filetypes=filetypes + [("모든 파일", "*.*")])
+            root.destroy()
+        except Exception as exc:
+            if on_error:
+                ui_queue.post(lambda e=str(exc): on_error(e))
+            return
+        if path:
+            ui_queue.post(lambda p=os.path.normpath(path): dpg.set_value(target_tag, p))
+    threading.Thread(target=worker, daemon=True).start()

@@ -24,6 +24,7 @@ from simcontrol_app import log_store
 from simcontrol_app.view_area import ViewArea
 from simcontrol_app.send_area import SendArea
 from simcontrol_app.examples_area import ExamplesArea
+from simcontrol_app.replay_area import ReplayArea
 from simcontrol_app.widgets import add_switch
 
 TITLE = "MORAI SimControl"
@@ -183,6 +184,7 @@ class SimControlApp:
         self.send_area = SendArea(self.link.call, lambda: self.link.connected,
                                   lambda: dpg.get_value("in_host").strip(), self.view_area.message_on_port)
         self.examples_area = ExamplesArea(self.link.call, lambda: self.link.connected)
+        self.replay_area = ReplayArea(self.link.call, lambda: self.link.connected)
         self.summary: Dict[str, Any] = {}
         self.status: Dict[str, Any] = {}
         self.area = "view"
@@ -385,6 +387,9 @@ class SimControlApp:
                         if key == "send":
                             self.send_area.build(f"area_{key}")
                             continue
+                        if key == "replay":
+                            self.replay_area.build(f"area_{key}")
+                            continue
                         if key == "examples":
                             self.examples_area.build(f"area_{key}")
                             continue
@@ -437,6 +442,7 @@ class SimControlApp:
         self.view_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         self.send_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         self.examples_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
+        self.replay_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         dpg.configure_item("drawer", height=drawer_h - 8)
         dpg.configure_item("log_table", show=self.drawer_open)
 
@@ -476,6 +482,7 @@ class SimControlApp:
         self.view_area.stop_all()
         self.send_area.shutdown()
         self.examples_area.shutdown()
+        self.replay_area.shutdown()
         self.link.close()
         self.summary, self.status = {}, {}
         dpg.configure_item("btn_connect", label="연결")
@@ -585,6 +592,7 @@ class SimControlApp:
         dpg.configure_item("tb_play", label="||" if state == "SCENARIO_STATE_PLAYING" else "▶")
         self.send_area.place.on_status(status)
         self.examples_area.on_status(status)
+        self.replay_area.on_status(status)
         dpg.set_value("tb_time", self._time_text(tm))
 
     @staticmethod
@@ -631,6 +639,7 @@ class SimControlApp:
         if key == "send" and self.link.connected and not self.send_area.targets:
             self.send_area.refresh()
         self.examples_area.show(key == "examples")
+        self.replay_area.show(key == "replay")
         for k, _l, _d in AREAS:
             dpg.configure_item(f"area_{k}", show=(k == key))
             dpg.bind_item_theme(f"nav_{k}", "th_selected" if k == key else 0)
@@ -703,6 +712,7 @@ class SimControlApp:
                 self.view_area.tick()
                 self.send_area.tick(self.area == "send")
                 self.examples_area.tick(self.area == "examples")
+                self.replay_area.tick(self.area == "replay")
             except Exception:
                 text = traceback.format_exc()
                 if text != last_error:
@@ -715,6 +725,7 @@ class SimControlApp:
         self.view_area.stop_all()
         self.send_area.shutdown()
         self.examples_area.shutdown()
+        self.replay_area.shutdown()
         self.link.close()
         dpg.destroy_context()
 
