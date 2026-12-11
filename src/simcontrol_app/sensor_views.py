@@ -477,7 +477,7 @@ class RadarStream:
                 p, _out = self._clamped(o["center_x_meters"], o["center_y_meters"])
                 bw, bh = int(5 * k), int(8 * k)
                 cv2.rectangle(img, (p[0] - bw, p[1] - bh), (p[0] + bw, p[1] + bh), color, 2)
-                cv2.putText(img, f"{o['object_id'][:4]} c{o.get('semantic_class_id', 0)}",
+                cv2.putText(img, o['object_id'][:4],
                             (p[0] + bw + 4, p[1] + 4), cv2.FONT_HERSHEY_SIMPLEX, font, (225, 225, 225), 1,
                             cv2.LINE_AA)
             if classes:
