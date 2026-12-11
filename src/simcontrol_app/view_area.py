@@ -112,6 +112,34 @@ class Stream:
         return self.is_camera or self.tmpl in sensor_views.SENSOR_TEMPLATES or (self.kind == "메시지" and self.tmpl_path is not None)
 
 
+CHART_NONE = "없음"
+CHART_RATE = "수신 주기"
+CHART_POINTS = "점 수"
+CHART_LIST = "목록"
+CHART_SHARE = 0.4      # chart part of a cell when shown
+TYPE_ROW_H = 28        # the View Type / Chart Type row
+
+
+def view_types(st: "Stream") -> List[str]:
+    if st.tmpl == sensor_views.TPL_LIDAR:
+        return ["3D", "위"]
+    if st.tmpl in (sensor_views.TPL_RADAR_OBJECTS, sensor_views.TPL_RADAR_DETECTIONS):
+        return ["위", "3D"]
+    if st.tmpl == TPL_RGB_BBOX:
+        return ["이미지+BBox", "이미지"]
+    if st.is_camera:
+        return ["이미지"]
+    return ["필드 표"]
+
+
+def chart_types(st: "Stream") -> List[str]:
+    if st.tmpl == sensor_views.TPL_LIDAR:
+        return [CHART_RATE, CHART_POINTS, CHART_NONE]
+    if st.tmpl in (sensor_views.TPL_RADAR_OBJECTS, sensor_views.TPL_RADAR_DETECTIONS):
+        return [CHART_LIST, CHART_RATE, CHART_NONE]
+    return [CHART_RATE, CHART_NONE]
+
+
 @dataclass
 class View:
     index: int
@@ -131,6 +159,8 @@ class View:
     row_names: List[str] = field(default_factory=list)
     msg_bytes: int = 0
     bad: int = 0
+    vtype: str = ""
+    ctype: str = ""
 
     def tag(self, suffix: str) -> str:
         return f"view{self.index}_{suffix}"
@@ -181,7 +211,7 @@ class ViewArea:
         with dpg.group(parent=parent, tag="va_outer", horizontal=True):
             with dpg.child_window(tag="va_left", border=False):
                 with dpg.group(horizontal=True):
-                    dpg.add_button(tag="va_btn_src", label="+ 소스 추가", callback=self._toggle_sources)
+                    dpg.add_button(tag="va_btn_src", label="▲ 센서 리스트", callback=self._toggle_sources)
                     dpg.bind_item_theme("va_btn_src", "th_primary")
                     dpg.add_spacer(width=16)
                     dpg.add_text("배치", color=C_MUTED)
@@ -190,7 +220,7 @@ class ViewArea:
                                        callback=lambda s, a, u: self._set_layout(u), user_data=key)
                     dpg.add_spacer(width=16)
                     dpg.add_button(tag="va_btn_freeze", label="모두 정지", callback=self._freeze_all)
-                with dpg.child_window(tag="va_sources", height=230, show=False, border=True):
+                with dpg.child_window(tag="va_sources", height=160, show=True, border=True):
                     with dpg.group(horizontal=True):
                         dpg.add_text("시뮬레이터가 보내는 데이터 스트림", color=C_TEXT)
                         dpg.add_button(label="새로 고침", callback=self.refresh_sources)
@@ -220,12 +250,8 @@ class ViewArea:
                             dpg.add_separator()
                             with dpg.group(horizontal=True):
                                 dpg.add_text("범위", color=C_MUTED)
-                                dpg.add_combo(sensor_views.RANGE_CHOICES, tag="va_radar_range", width=90,
+                                dpg.add_combo(sensor_views.RANGE_CHOICES, tag="va_radar_range", width=-1,
                                               default_value="자동", callback=self._on_radar_option)
-                                dpg.add_radio_button(["위", "3D"], tag="va_radar_mode", horizontal=True,
-                                                     default_value="위", callback=self._on_radar_option)
-                            dpg.add_input_text(tag="va_radar_list", multiline=True, readonly=True,
-                                               width=-1, height=260)
                         dpg.add_spacer(height=6)
                         dpg.add_separator()
                         dpg.add_text("동작", color=C_MUTED)
@@ -264,7 +290,6 @@ class ViewArea:
         v = self.views[self.selected] if self.selected is not None else None
         if v is not None and isinstance(v.receiver, sensor_views.RadarStream):
             v.receiver.range_choice = dpg.get_value("va_radar_range")
-            v.receiver.mode = dpg.get_value("va_radar_mode")
             if v.receiver.view is not None:
                 v.receiver._update_range(v.receiver._points(v.receiver.view))
             v.receiver.redraw()
@@ -315,6 +340,10 @@ class ViewArea:
                 dpg.add_button(tag=f"view{i}_title", label="-", callback=lambda s, a, u: self.select(u), user_data=i)
                 dpg.add_text("●", tag=f"view{i}_dot", color=C_FAINT)
                 dpg.add_text("-", tag=f"view{i}_rate", color=C_MUTED)
+                dpg.add_spacer(width=12)
+                dpg.add_text("View", color=C_FAINT)
+                dpg.add_combo([], tag=f"view{i}_vtype", width=120,
+                              callback=lambda s, a, u: self._set_vtype(u, a), user_data=i)
                 dpg.add_button(label="x", width=30, callback=lambda s, a, u: self.close_view(u), user_data=i)
             dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225)
             with dpg.table(tag=f"view{i}_tbl", header_row=True, row_background=True, scrollY=True,
@@ -322,6 +351,19 @@ class ViewArea:
                 dpg.add_table_column(label="필드", init_width_or_weight=NAME_COL_SHARE)
                 dpg.add_table_column(label="타입", init_width_or_weight=0.18)
                 dpg.add_table_column(label="값", init_width_or_weight=1.0 - NAME_COL_SHARE - 0.18)
+            with dpg.group(horizontal=True, tag=f"view{i}_crow"):
+                dpg.add_text("Chart", color=C_FAINT)
+                dpg.add_combo([], tag=f"view{i}_ctype", width=130,
+                              callback=lambda s, a, u: self._set_ctype(u, a), user_data=i)
+                dpg.add_text("", tag=f"view{i}_cnote", color=C_FAINT)
+            with dpg.plot(tag=f"view{i}_plot", height=120, width=-1, no_menus=True, no_box_select=True,
+                          no_mouse_pos=True, show=False):
+                dpg.add_plot_axis(dpg.mvXAxis, tag=f"view{i}_px", label="초 전", no_gridlines=True)
+                with dpg.plot_axis(dpg.mvYAxis, tag=f"view{i}_py"):
+                    dpg.add_line_series([], [], tag=f"view{i}_s1")
+                    dpg.add_line_series([], [], tag=f"view{i}_s2")
+            dpg.add_input_text(tag=f"view{i}_list", multiline=True, readonly=True, width=-1, height=120,
+                               show=False)
             with dpg.item_handler_registry(tag=f"view{i}_handlers"):
                 dpg.add_item_clicked_handler(callback=lambda s, a, u: self.select(u), user_data=i)
             dpg.bind_item_handler_registry(f"view{i}_img", f"view{i}_handlers")
@@ -331,8 +373,10 @@ class ViewArea:
     def _toggle_sources(self) -> None:
         show = not dpg.is_item_shown("va_sources")
         dpg.configure_item("va_sources", show=show)
+        dpg.configure_item("va_btn_src", label="▲ 센서 리스트" if show else "▼ 센서 리스트")
         if show:
             self.refresh_sources()
+        self._apply_views()
 
     def refresh_sources(self) -> None:
         if not self._is_connected():
@@ -398,6 +442,13 @@ class ViewArea:
             log_store.error("보기", f"{stream.name} 수신 시작 실패 (포트 {stream.port}): {exc}")
             return
         self.views[slot] = view
+        vts, cts = view_types(stream), chart_types(stream)
+        view.vtype, view.ctype = vts[0], cts[0]
+        dpg.configure_item(view.tag("vtype"), items=vts, default_value=view.vtype)
+        dpg.configure_item(view.tag("ctype"), items=cts, default_value=view.ctype)
+        dpg.set_value(view.tag("cnote"), "")
+        dpg.set_value(view.tag("s1"), [[], []])
+        dpg.set_value(view.tag("s2"), [[], []])
         dpg.configure_item(view.tag("title"), label=f"{stream.name}")
         dpg.delete_item(view.tag("tbl"), children_only=True, slot=1)
         dpg.set_value(view.tag("rate"), "대기")
@@ -407,8 +458,64 @@ class ViewArea:
         if self.layout == "1":
             self.selected = slot
         self._apply_views()
-        if dpg.is_item_shown("va_sources"):
-            self._fill_sources(self.streams)
+        self._fill_sources(self.streams)
+
+    def _set_vtype(self, slot: int, vtype: str) -> None:
+        view = self.views[slot]
+        if view is None:
+            return
+        view.vtype = vtype
+        rx = view.receiver
+        if isinstance(rx, sensor_views.RadarStream):
+            rx.mode = vtype
+            rx.redraw()
+        elif isinstance(rx, sensor_views.LidarStream):
+            rx.set_top(vtype == "위")
+
+    def _set_ctype(self, slot: int, ctype: str) -> None:
+        view = self.views[slot]
+        if view is None:
+            return
+        view.ctype = ctype
+        dpg.set_value(view.tag("s1"), [[], []])
+        dpg.set_value(view.tag("s2"), [[], []])
+        self._apply_views()
+        self._update_chart(view, interval_stats(list(view.arrivals), view.stream.hz))
+
+    def _update_chart(self, view: View, stats: Dict[str, Any]) -> None:
+        """Chart part of a cell; called twice a second."""
+        if view.ctype == CHART_LIST:
+            if not view.frozen and isinstance(view.receiver, sensor_views.RadarStream):
+                dpg.set_value(view.tag("list"), view.receiver.list_text())
+            dpg.set_value(view.tag("cnote"), "")
+            return
+        if view.ctype == CHART_RATE:
+            with view.lock:
+                arrivals = np.array(view.arrivals, dtype=np.float64)
+            now = time.monotonic()
+            arrivals = arrivals[arrivals > now - WINDOW_SEC]
+            if arrivals.size >= 2:
+                xs = (arrivals[1:] - now).tolist()
+                ys = (np.diff(arrivals) * 1000.0).tolist()
+                dpg.set_value(view.tag("s1"), [xs, ys])
+                target = 1000.0 / view.stream.hz if view.stream.hz else 0.0
+                dpg.set_value(view.tag("s2"), [[-WINDOW_SEC, 0.0], [target, target]] if target else [[], []])
+                top = max(max(ys), target) * 1.2
+                dpg.set_axis_limits(view.tag("py"), 0.0, max(1.0, top))
+                dpg.set_value(view.tag("cnote"), "수신 간격 (ms) · 가로선 = 목표")
+            dpg.set_axis_limits(view.tag("px"), -WINDOW_SEC, 0.0)
+            return
+        if view.ctype == CHART_POINTS and isinstance(view.receiver, sensor_views.LidarStream):
+            hist = list(view.receiver.history)
+            now = time.monotonic()
+            hist = [h for h in hist if h[0] > now - WINDOW_SEC]
+            if hist:
+                dpg.set_value(view.tag("s1"), [[h[0] - now for h in hist], [float(h[1]) for h in hist]])
+                dpg.set_value(view.tag("s2"), [[h[0] - now for h in hist], [h[2] * max(h[1] for h in hist)
+                                                                            for h in hist]])
+                dpg.set_axis_limits(view.tag("py"), 0.0, max(1.0, max(h[1] for h in hist) * 1.2))
+                dpg.set_value(view.tag("cnote"), "점 수 · 아래 선 = 손실률 (같은 축 비율)")
+            dpg.set_axis_limits(view.tag("px"), -WINDOW_SEC, 0.0)
 
     def _make_receiver(self, view: View) -> Any:
         st = view.stream
@@ -441,8 +548,7 @@ class ViewArea:
         if self.selected == slot:
             self.selected = next((i for i, v in enumerate(self.views) if v), None)
         self._apply_views()
-        if dpg.is_item_shown("va_sources"):
-            self._fill_sources(self.streams)
+        self._fill_sources(self.streams)
 
     def message_on_port(self, port: int) -> Optional[Dict[str, Any]]:
         """Latest decoded message of an open message view on this port (None if none is open)."""
@@ -535,8 +641,8 @@ class ViewArea:
         if frame is None:
             return
         objects = packet.get("objects", [])
-        self._on_frame(view, frame, f"객체 {int(packet.get('object_count', len(objects)))}",
-                       lambda f: draw_bbox_overlays(f, objects)[0])
+        overlay = (lambda f: draw_bbox_overlays(f, objects)[0]) if view.vtype != "이미지" else None
+        self._on_frame(view, frame, f"객체 {int(packet.get('object_count', len(objects)))}", overlay)
 
     def _on_frame(self, view: View, frame: np.ndarray, extra: str,
                   overlay: Optional[Callable[[np.ndarray], np.ndarray]] = None) -> None:
@@ -616,13 +722,13 @@ class ViewArea:
         dpg.configure_item("va_left", width=left_w, height=left_h)
         dpg.configure_item("va_inspect", width=INSPECT_W if side else width,
                            height=height if side else INSPECT_BELOW_H)
-        sources_h = 240 if dpg.is_item_shown("va_sources") else 0
+        sources_h = 170 if dpg.is_item_shown("va_sources") else 0
         grid_w = left_w
         grid_h = left_h - 60 - sources_h
         box_w = int((grid_w - 24 - 8 * (cols - 1)) / cols)
         box_h = int(max(160, (grid_h - 8 * (rows - 1)) / rows))
-        img_w = max(40, box_w - 20)
-        img_h = max(40, box_h - 56)
+        inner_w = max(40, box_w - 20)
+        inner_h = max(80, box_h - 56)
         # Rebuild row grouping: slot boxes live in fixed rows; move them to match the layout.
         for i in range(MAX_VIEWS):
             dpg.configure_item(f"view{i}_box", show=False)
@@ -630,11 +736,20 @@ class ViewArea:
             row = pos // cols
             dpg.move_item(f"view{slot}_box", parent=f"va_row{row}")
             dpg.configure_item(f"view{slot}_box", show=True, width=box_w, height=box_h)
-            is_cam = self.views[slot].stream.is_image
+            view = self.views[slot]
+            is_cam = view.stream.is_image
+            chart = view.ctype != CHART_NONE
+            chart_h = int(inner_h * CHART_SHARE) if chart else 0
+            img_w, img_h = inner_w, max(40, inner_h - chart_h - (TYPE_ROW_H if chart else 0))
             dpg.configure_item(f"view{slot}_img", width=img_w, height=img_h, show=is_cam)
-            self.views[slot].box_aspect = img_w / img_h  # type: ignore[attr-defined]
-            self.views[slot].img_h = img_h  # type: ignore[attr-defined]
+            view.box_aspect = img_w / img_h  # type: ignore[attr-defined]
+            view.img_h = img_h  # type: ignore[attr-defined]
+            if isinstance(view.receiver, sensor_views.RadarStream):
+                view.receiver.aspect = img_w / img_h
             dpg.configure_item(f"view{slot}_tbl", height=img_h, show=not is_cam)
+            dpg.configure_item(f"view{slot}_crow", show=True)
+            dpg.configure_item(f"view{slot}_plot", height=chart_h, show=chart and view.ctype != CHART_LIST)
+            dpg.configure_item(f"view{slot}_list", height=chart_h, show=view.ctype == CHART_LIST)
             self.views[slot].name_px = int((box_w - 40) * NAME_COL_SHARE) - 20
             if not is_cam:
                 self._fit_names(self.views[slot])
@@ -651,6 +766,10 @@ class ViewArea:
         if now - self._last_inspect < 0.5:
             return
         self._last_inspect = now
+        # Fill the sensor list on its own once connected
+        if not self.streams and self._is_connected() and now - getattr(self, "_last_auto_src", 0.0) > 5.0:
+            self._last_auto_src = now
+            self.refresh_sources()
         for view in self.views:
             if view is None:
                 continue
@@ -665,6 +784,8 @@ class ViewArea:
                 late = stats.get("late", 0)
                 dpg.set_value(view.tag("rate"), f"{stats['rate']:.1f} Hz" + (" · 정지" if view.frozen else ""))
                 dpg.configure_item(view.tag("dot"), color=C_WARN if late or stats["age"] > 1.0 else C_PASS)
+            if view.ctype != CHART_NONE:
+                self._update_chart(view, stats)
             if view.index == self.selected:
                 self._fill_inspector(view, stats)
 
@@ -704,10 +825,6 @@ class ViewArea:
         dpg.configure_item("va_radar", show=radar is not None)
         if radar is not None:
             dpg.set_value("va_radar_range", radar.range_choice)
-            dpg.set_value("va_radar_mode", radar.mode)
-            dpg.configure_item("va_radar_mode", show=radar.detections)
-            if not view.frozen:
-                dpg.set_value("va_radar_list", radar.list_text())
         dpg.configure_item("va_btn_freeze_one", label="재개" if view.frozen else "정지")
         dpg.configure_item("va_btn_save", label="프레임 저장 (PNG)" if st.is_image else "현재 값 저장 (CSV)")
 

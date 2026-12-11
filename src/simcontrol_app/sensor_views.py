@@ -9,6 +9,7 @@ like a camera frame (same views, inspector, freeze and save).
 from __future__ import annotations
 
 import math
+from collections import deque
 import socket
 import threading
 import time
@@ -44,6 +45,7 @@ class LidarStream:
         self._on_frame = on_frame
         self.range_m = range_m
         self.camera = self.HOME
+        self.history: deque = deque(maxlen=600)  # (time, point count, loss 0..1)
         self._latest: Optional[dict] = None
         self._shown: Optional[dict] = None  # last packet, drawn again when the camera moves
         self._lock = threading.Lock()
@@ -60,9 +62,17 @@ class LidarStream:
         self._stop.set()
         self._rx.stop()
 
+    TOP = camera3d.OrbitCamera(distance=90.0, yaw_deg=180.0, pitch_deg=89.0)
+
     def _on_packet(self, packet: dict) -> None:
+        self.history.append((time.monotonic(), int(packet.get("point_count", 0)),
+                             float(packet.get("chunk_loss", 0.0))))
         with self._lock:
             self._latest = packet
+
+    def set_top(self, top: bool) -> None:
+        self.camera = self.TOP if top else self.HOME
+        self.redraw()
 
     def redraw(self) -> None:
         with self._lock:
@@ -70,7 +80,7 @@ class LidarStream:
                 self._latest = self._shown
 
     def reset_camera(self) -> None:
-        self.camera = self.HOME
+        self.camera = self.TOP if self.camera.pitch_deg >= 88.0 else self.HOME
         self.redraw()
 
     def _render_loop(self) -> None:
@@ -110,7 +120,7 @@ def doppler_bgr(v: float) -> tuple:
 class RadarStream:
     """Top view (forward up, left on the left, range rings) or, for detections, a 3D view like LiDAR.
     Keeps the latest parsed view for the inspector list."""
-    W, H = 720, 720
+    H = 720
     HOME = camera3d.OrbitCamera(distance=60.0, yaw_deg=180.0, pitch_deg=35.0)
 
     def __init__(self, port: int, tmpl_path: str, detections: bool, on_frame: FrameFn) -> None:
@@ -130,9 +140,11 @@ class RadarStream:
         self._last = 0.0
         self._draw_lock = threading.Lock()
 
+    aspect = 1.6  # width / height of the view area, set by the view area
+
     @property
     def is_3d(self) -> bool:
-        return self.detections and self.mode == "3D"
+        return self.mode == "3D"
 
     def start(self) -> None:
         self._thread.start()
@@ -196,6 +208,10 @@ class RadarStream:
         n = len(pts)
         self._on_frame(img, f"{'검출' if self.detections else '객체'} {n} · 범위 {self.range_m:.0f} m")
 
+    @property
+    def W(self) -> int:  # noqa: N802 - canvas follows the view area aspect
+        return int(self.H * max(0.5, min(4.0, self.aspect)))
+
     def _to_px(self, forward: float, left: float) -> tuple:
         scale = (self.H * 0.9) / self.range_m
         return int(self.W / 2 - left * scale), int(self.H * 0.95 - forward * scale)
@@ -237,10 +253,11 @@ class RadarStream:
         img = lidar_panel.build_background(self.camera, self.range_m)
         if pts:
             xyz = np.array([(f, l, h) for f, l, h, _v in pts], dtype=np.float32)
-            dop = np.array([v for *_r, v in pts], dtype=np.float32)
+            dop = np.array([0.0 if v is None else v for *_r, v in pts], dtype=np.float32)
             sx, sy, depth, keep = camera3d.project(xyz, self.camera, img.shape[1], img.shape[0])
             for x, y, v in zip(sx, sy, dop[keep]):
-                cv2.circle(img, (int(x), int(y)), 3, doppler_bgr(float(v)), -1, cv2.LINE_AA)
+                color = doppler_bgr(float(v)) if self.detections else (80, 220, 245)
+                cv2.circle(img, (int(x), int(y)), 3 if self.detections else 6, color, -1, cv2.LINE_AA)
         return img
 
     def list_text(self, limit: int = 200) -> str:
