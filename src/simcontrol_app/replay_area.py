@@ -234,6 +234,84 @@ class ReplayArea:
             dpg.add_input_float(tag="rp_tp_rate", default_value=1.0, width=140, step=0.5, format="x%.1f",
                                 min_value=0.1, max_value=10.0, min_clamped=True, max_clamped=True)
         self._add_track()
+        dpg.add_spacer(height=8)
+        dpg.add_separator()
+        dpg.add_text("궤적 기록", color=C_TEXT)
+        dpg.add_text("위 칸에 고른 차량들의 위치를 20 Hz 로 기록해 CSV 로 저장하고, 끝나면 그 파일을 칸에 채웁니다. "
+                     "Path Follow 나 AI 로 달리는 동안 기록하세요.", color=C_FAINT, wrap=LEFT_W - 20)
+        dpg.add_button(tag="rp_rec_btn", label="● 기록 시작", width=-1, height=32, callback=self._toggle_record)
+        dpg.add_text("", tag="rp_rec_state", color=C_MUTED, wrap=LEFT_W - 20)
+
+    def _toggle_record(self) -> None:
+        rec = getattr(self, "_rec", None)
+        if rec is not None and rec["thread"].is_alive():
+            rec["stop"].set()
+            return
+        if not self._is_connected():
+            log_store.warn("재현", "시뮬레이터에 연결되어 있지 않습니다")
+            return
+        ids = [(n, dpg.get_value(f"rp_tp_{n}_vehicle")) for n in range(self._tracks)]
+        ids = [(n, e) for n, e in ids if e]
+        if not ids:
+            log_store.warn("재현", "기록할 차량을 칸에 고르세요")
+            return
+        import os
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        folder = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                              "recordings")
+        os.makedirs(folder, exist_ok=True)
+        rows: Dict[str, List[list]] = {e: [] for _, e in ids}
+        stop = threading.Event()
+
+        def worker() -> None:
+            t0 = None
+            error = ""
+            try:
+                while not stop.is_set():
+                    tick = time.perf_counter()
+                    for _, eid in ids:
+                        st = self._call("GetEntityState", entity_id=eid)
+                        now = time.monotonic()
+                        t0 = now if t0 is None else t0
+                        tf = st.get("transform", {})
+                        loc, rot = tf.get("location", {}), tf.get("rotation", {})
+                        rows[eid].append([f"{now - t0:.3f}", loc.get("x", 0.0), loc.get("y", 0.0), loc.get("z", 0.0),
+                                          rot.get("x", 0.0), rot.get("y", 0.0), rot.get("z", 0.0),
+                                          st.get("speed_mps", 0.0)])
+                    stop.wait(max(0.0, 0.05 - (time.perf_counter() - tick)))
+            except Exception as exc:
+                error = str(exc)
+            saved = []
+            for n, eid in ids:
+                if not rows[eid]:
+                    continue
+                path = os.path.join(folder, f"{stamp}_{eid}.csv")
+                with io.open(path, "w", newline="", encoding="utf-8") as f:
+                    w = csv.writer(f)
+                    w.writerow(["Time [sec]", "location.x", "location.y", "location.z",
+                                "rotation.x", "rotation.y", "rotation.z", "speed_mps"])
+                    w.writerows(rows[eid])
+                saved.append((n, eid, path, len(rows[eid])))
+            ui_queue.post(lambda: self._recorded(saved, error))
+
+        self._rec = {"stop": stop, "thread": threading.Thread(target=worker, daemon=True, name="tp-record"),
+                     "rows": rows}
+        self._rec["thread"].start()
+        dpg.configure_item("rp_rec_btn", label="■ 기록 정지")
+        dpg.bind_item_theme("rp_rec_btn", "th_danger")
+        log_store.info("재현", "궤적 기록 시작: " + ", ".join(e for _, e in ids))
+
+    def _recorded(self, saved: list, error: str) -> None:
+        dpg.configure_item("rp_rec_btn", label="● 기록 시작")
+        dpg.bind_item_theme("rp_rec_btn", 0)
+        for n, eid, path, count in saved:
+            dpg.set_value(f"rp_tp_{n}_csv", path)
+            log_store.info("재현", f"궤적 기록 저장 {eid}: {count}행 · {path}")
+        note = f"저장 {len(saved)}개 · recordings 폴더"
+        if error:
+            note += " · 중간에 멈춤: " + error
+            log_store.warn("재현", f"궤적 기록이 멈췄습니다: {error}")
+        dpg.set_value("rp_rec_state", note)
 
     def _add_track(self) -> None:
         if self._tracks >= MAX_TRACKS:
@@ -428,12 +506,19 @@ class ReplayArea:
             self.player.stop()
 
     def shutdown(self) -> None:
+        rec = getattr(self, "_rec", None)
+        if rec is not None:
+            rec["stop"].set()
         if self.player is not None:
             self.player.stop()
 
     def tick(self, shown: bool) -> None:
         if not shown or not dpg.does_item_exist("rp_btn"):
             return
+        rec = getattr(self, "_rec", None)
+        if rec is not None and rec["thread"].is_alive():
+            counts = ", ".join(f"{e} {len(r)}행" for e, r in rec["rows"].items())
+            dpg.set_value("rp_rec_state", f"기록 중 · {counts}")
         path = (dpg.get_value("rp_fp_csv") or "").strip().strip('"')
         if path != getattr(self, "_pv_path", None):
             self._pv_path = path
