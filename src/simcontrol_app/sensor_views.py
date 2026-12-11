@@ -76,6 +76,22 @@ def render_3d(width: int, height: int, camera, range_m: float, xyz: Optional[np.
     return img
 
 
+VIEWS_3D = ["3D", "위", "앞", "옆"]   # common View Types of the point views (LiDAR, radar)
+LIDAR_COLORS = ["거리", "높이", "강도"]
+
+
+def camera_for(view: str, range_m: float) -> "camera3d.OrbitCamera":
+    """Camera of a common View Type; "3D" looks from behind and above."""
+    d = max(10.0, range_m)
+    if view == "위":
+        return camera3d.OrbitCamera(distance=d * 1.9, yaw_deg=180.0, pitch_deg=89.0)
+    if view == "앞":
+        return camera3d.OrbitCamera(distance=d * 1.2, yaw_deg=0.0, pitch_deg=5.0)
+    if view == "옆":
+        return camera3d.OrbitCamera(distance=d * 1.2, yaw_deg=270.0, pitch_deg=5.0)
+    return camera3d.OrbitCamera(distance=d * 0.6, yaw_deg=180.0, pitch_deg=55.0)
+
+
 def turbo(values: np.ndarray, low: float, high: float) -> np.ndarray:
     gray = np.clip((values - low) * (255.0 / max(high - low, 1e-6)), 0, 255).astype(np.uint8)
     return cv2.applyColorMap(gray.reshape(-1, 1), cv2.COLORMAP_TURBO).reshape(-1, 3)
@@ -91,7 +107,9 @@ class LidarStream:
     def __init__(self, port: int, tmpl_path: str, on_frame: FrameFn, range_m: float = 50.0) -> None:
         self._on_frame = on_frame
         self.range_m = range_m
-        self.camera = self.HOME
+        self.view = "3D"
+        self.color = "거리"
+        self.camera = camera_for(self.view, range_m)
         self.history: deque = deque(maxlen=600)  # (time, point count, loss 0..1)
         self._latest: Optional[dict] = None
         self._shown: Optional[dict] = None  # last packet, drawn again when the camera moves
@@ -117,9 +135,18 @@ class LidarStream:
         with self._lock:
             self._latest = packet
 
-    def set_top(self, top: bool) -> None:
-        self.camera = self.TOP if top else self.HOME
+    def set_view(self, view: str) -> None:
+        self.view = view
+        self.camera = camera_for(view, self.range_m)
         self.redraw()
+
+    @property
+    def max_points(self) -> int:
+        return self._rx.max_points
+
+    @max_points.setter
+    def max_points(self, n: int) -> None:
+        self._rx.max_points = max(1000, int(n))
 
     def redraw(self) -> None:
         with self._lock:
@@ -127,7 +154,7 @@ class LidarStream:
                 self._latest = self._shown
 
     def reset_camera(self) -> None:
-        self.camera = self.TOP if self.camera.pitch_deg >= 88.0 else self.HOME
+        self.camera = camera_for(self.view, self.range_m)
         self.redraw()
 
     def _render_loop(self) -> None:
@@ -144,8 +171,15 @@ class LidarStream:
                 dist = np.hypot(pts[:, 0], pts[:, 1])
                 inside = dist <= self.range_m
                 xyz = pts[inside, :3]
-                # Colour by distance from the sensor: on flat ground height colours everything the same
-                colors = turbo(dist[inside], 0.0, self.range_m)
+                if self.color == "높이":
+                    z = pts[inside, 2]
+                    colors = turbo(z, *np.percentile(z, [2, 98])) if z.size else None
+                elif self.color == "강도":
+                    i = pts[inside, 3]
+                    colors = turbo(i, *np.percentile(i, [2, 98])) if i.size else None
+                else:
+                    # Distance from the sensor: on flat ground height colours everything the same
+                    colors = turbo(dist[inside], 0.0, self.range_m)
             w, h = self.size
             bgr = render_3d(w, h, self.camera, self.range_m, xyz, colors, dot=2 if h > 400 else 1)
             loss = float(packet.get("chunk_loss", 0.0)) * 100
@@ -176,7 +210,7 @@ class RadarStream:
         self.range_choice = "자동"
         self.range_m = 0.0  # set by the first packet
         self._smaller_since = 0.0
-        self.mode = "위"            # "위" or "3D" (detections only)
+        self.mode = "위"            # "위" = 2D top view, else a common 3D View Type
         self.camera = self.HOME
         self.view: Optional[dict] = None
         self._parser = TemplateParser(tmpl_path)
@@ -190,7 +224,13 @@ class RadarStream:
 
     @property
     def is_3d(self) -> bool:
-        return self.mode == "3D"
+        return self.mode != "위"
+
+    def set_view(self, view: str) -> None:
+        self.mode = view
+        if view != "위":
+            self.camera = camera_for(view, self.range_m or 50.0)
+        self.redraw()
 
     def start(self) -> None:
         self._thread.start()
@@ -207,7 +247,7 @@ class RadarStream:
             threading.Thread(target=self._draw, daemon=True).start()
 
     def reset_camera(self) -> None:
-        self.camera = self.HOME
+        self.camera = camera_for(self.mode, self.range_m or 50.0)
         self.redraw()
 
     # ---- data -------------------------------------------------------------------------------

@@ -122,9 +122,9 @@ TYPE_ROW_H = 28        # the View Type / Chart Type row
 
 def view_types(st: "Stream") -> List[str]:
     if st.tmpl == sensor_views.TPL_LIDAR:
-        return ["3D", "위"]
+        return list(sensor_views.VIEWS_3D)
     if st.tmpl in (sensor_views.TPL_RADAR_OBJECTS, sensor_views.TPL_RADAR_DETECTIONS):
-        return ["위", "3D"]
+        return list(sensor_views.VIEWS_3D)  # "위" is the 2D top view with range rings
     if st.tmpl == TPL_RGB_BBOX:
         return ["이미지+BBox", "이미지"]
     if st.is_camera:
@@ -253,6 +253,10 @@ class ViewArea:
                                 dpg.add_text("범위", color=C_MUTED)
                                 dpg.add_combo(sensor_views.RANGE_CHOICES, tag="va_radar_range", width=-1,
                                               default_value="자동", callback=self._on_radar_option)
+                        with dpg.group(tag="va_lidar", show=False):
+                            dpg.add_spacer(height=6)
+                            dpg.add_separator()
+                            self._build_kv_inputs()
                         dpg.add_spacer(height=6)
                         dpg.add_separator()
                         dpg.add_text("동작", color=C_MUTED)
@@ -263,6 +267,33 @@ class ViewArea:
         # The inspector is a property panel on the far right, full height of the area.
         dpg.move_item("va_inspect", parent="va_outer")
         self._set_layout("2x2")
+
+    def _build_kv_inputs(self) -> None:
+        with dpg.table(header_row=False, policy=dpg.mvTable_SizingStretchProp):
+            dpg.add_table_column(init_width_or_weight=0.9)
+            dpg.add_table_column(init_width_or_weight=1.4)
+            with dpg.table_row():
+                dpg.add_text("범위 (m)", color=C_FAINT)
+                dpg.add_input_float(tag="va_li_range", width=-1, step=0, format="%.0f", on_enter=True,
+                                    callback=self._on_lidar_option)
+            with dpg.table_row():
+                dpg.add_text("색", color=C_FAINT)
+                dpg.add_combo(sensor_views.LIDAR_COLORS, tag="va_li_color", width=-1,
+                              callback=self._on_lidar_option)
+            with dpg.table_row():
+                dpg.add_text("최대 점 수", color=C_FAINT)
+                dpg.add_input_int(tag="va_li_max", width=-1, step=0, on_enter=True,
+                                  callback=self._on_lidar_option)
+
+    def _on_lidar_option(self) -> None:
+        v = self.views[self.selected] if self.selected is not None else None
+        if v is None or not isinstance(v.receiver, sensor_views.LidarStream):
+            return
+        rx = v.receiver
+        rx.range_m = max(5.0, float(dpg.get_value("va_li_range")))
+        rx.color = dpg.get_value("va_li_color")
+        rx.max_points = int(dpg.get_value("va_li_max"))
+        rx.set_view(rx.view)  # camera distance follows the range
 
     @staticmethod
     def _build_kv(prefix: str, keys: List[str]) -> None:
@@ -448,6 +479,8 @@ class ViewArea:
         self.views[slot] = view
         vts, cts = view_types(stream), chart_types(stream)
         view.vtype, view.ctype = vts[0], cts[0]
+        if isinstance(view.receiver, sensor_views.RadarStream):
+            view.vtype = "위"
         dpg.configure_item(view.tag("vtype"), items=vts, default_value=view.vtype)
         dpg.configure_item(view.tag("ctype"), items=cts, default_value=view.ctype)
         dpg.set_value(view.tag("cnote"), "")
@@ -471,11 +504,8 @@ class ViewArea:
             return
         view.vtype = vtype
         rx = view.receiver
-        if isinstance(rx, sensor_views.RadarStream):
-            rx.mode = vtype
-            rx.redraw()
-        elif isinstance(rx, sensor_views.LidarStream):
-            rx.set_top(vtype == "위")
+        if isinstance(rx, (sensor_views.RadarStream, sensor_views.LidarStream)):
+            rx.set_view(vtype)
 
     def _toggle_chart(self, slot: int) -> None:
         view = self.views[slot]
@@ -841,6 +871,12 @@ class ViewArea:
         for n, v in enumerate(vals):
             dpg.set_value(f"va_int{n}", v)
         dpg.configure_item("va_int3", color=C_WARN if color == C_WARN else (C_PASS if vals[3] == "없음" else C_TEXT))
+        lidar = view.receiver if isinstance(view.receiver, sensor_views.LidarStream) else None
+        dpg.configure_item("va_lidar", show=lidar is not None)
+        if lidar is not None and not any(dpg.is_item_active(t) for t in ("va_li_range", "va_li_max")):
+            dpg.set_value("va_li_range", lidar.range_m)
+            dpg.set_value("va_li_color", lidar.color)
+            dpg.set_value("va_li_max", lidar.max_points)
         radar = view.receiver if isinstance(view.receiver, sensor_views.RadarStream) else None
         dpg.configure_item("va_radar", show=radar is not None)
         if radar is not None:
