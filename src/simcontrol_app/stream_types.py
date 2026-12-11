@@ -7,14 +7,17 @@ camera_attributes.<kind>.image_data, a LiDAR template has lidar_attributes..., a
 templates can share a byte layout (Semantic and Instance are both BGRA8 images), so the fields are
 the only reliable way to tell them apart.
 
-The simulator does not yet send a template's fields (GetNetworkTemplates has the name, data types
-and description only); until it does, the local file stands in, and a stream whose local template
-does not match what arrives shows a warning.
+A simulator with MSVM-3226 sends each template itself (GetNetworkTemplates include_content): that
+copy is written to a cache folder and used before the local file, so the fields are the ones the
+simulator sends with. An older simulator sends no content; the local file stands in then. When both
+exist and their fields differ, the template is marked so the viewer can say so.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
+import tempfile
 import threading
 from typing import Dict, List, Optional
 
@@ -44,6 +47,9 @@ LABELS = {RGB: "카메라 RGB (JPEG)", RGB_RAW: "카메라 RGB Raw", H264: "카�
 _lock = threading.Lock()
 _by_name: Optional[Dict[str, str]] = None
 _kinds: Dict[str, str] = {}
+_remote: Dict[str, str] = {}       # template name -> cached copy of the simulator's template
+_differs: Dict[str, bool] = {}     # template name -> simulator's fields differ from the local file
+CACHE_DIR = os.path.join(tempfile.gettempdir(), "simcontrol_templates")
 
 
 def _load(path: str) -> dict:
@@ -73,8 +79,52 @@ def _index() -> Dict[str, str]:
 RENAMED = {"Camera RGB": "Camera Compressed"}
 
 
+def use_simulator_templates(templates: List[dict]) -> int:
+    """Keep the simulator's own templates (GetNetworkTemplates with include_content). Returns how many."""
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    kept = 0
+    for t in templates:
+        name, content = str(t.get("name", "")), t.get("content_json") or ""
+        if not name or not content:
+            continue
+        try:
+            sim = json.loads(content)
+        except ValueError:
+            continue
+        path = os.path.join(CACHE_DIR, re.sub(r'[\\/:*?"<>|]', "_", name) + ".tmpl")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(sim, f, ensure_ascii=False, indent=1)
+        local = local_template(name)
+        try:
+            differs = bool(local) and _variables(_load(local)) != _variables(sim)
+        except (OSError, ValueError):
+            differs = False
+        with _lock:
+            _remote[name] = path
+            _differs[name] = differs
+            _kinds.pop(path, None)
+        kept += 1
+    return kept
+
+
+def from_simulator(name: str) -> bool:
+    return RENAMED.get(name, name) in _remote
+
+
+def differs_from_local(name: str) -> bool:
+    return _differs.get(RENAMED.get(name, name), False)
+
+
 def find_template(name: str) -> Optional[str]:
-    """Local file of a simulator template name: by the name inside the file, then by file name."""
+    """Template file of a simulator template name: the simulator's own copy, else the local file."""
+    name = RENAMED.get(name, name)
+    with _lock:
+        remote = _remote.get(name)
+    return remote or local_template(name)
+
+
+def local_template(name: str) -> Optional[str]:
+    """Local file of a template name: by the name inside the file, then by file name."""
     name = RENAMED.get(name, name)
     path = _index().get(name)
     if path:

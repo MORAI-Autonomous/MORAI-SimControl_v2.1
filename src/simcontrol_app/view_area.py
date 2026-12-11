@@ -441,6 +441,18 @@ class ViewArea:
 
         def work() -> List[Stream]:
             nets = self._call("ListNetworks").get("networks", [])
+            # The simulator's own templates (MSVM-3226); an older simulator refuses the fields and the
+            # local files stand in
+            names = sorted({n.get("template_name", "") for n in nets} - {""})
+            try:
+                got = self._call("GetNetworkTemplates", include_content=True, names=names).get("templates", [])
+                kept = stream_types.use_simulator_templates(got)
+                odd = [n for n in names if stream_types.differs_from_local(n)]
+                ui_queue.post(lambda k=kept, o=odd: (
+                    log_store.info("보기", f"시뮬레이터 템플릿 {k}개 사용"),
+                    o and log_store.warn("보기", f"로컬 템플릿과 필드가 다름: {', '.join(o)} (시뮬레이터 것을 사용)")))
+            except Exception as exc:
+                ui_queue.post(lambda e=exc: log_store.info("보기", f"시뮬레이터 템플릿 원문 없음, 로컬 파일 사용 ({e})"))
             out = []
             for n in nets:
                 if n.get("direction") != "NETWORK_DIRECTION_SEND" or n.get("protocol") != "NETWORK_PROTOCOL_UDP":
@@ -910,7 +922,8 @@ class ViewArea:
         age = stats.get("age", stats.get("stale"))
         if st.is_image:
             labels = INFO_ROWS
-            info = [stream_types.LABELS.get(st.stype, st.template), view.src_size, rate, target, f"UDP {st.port}",
+            source = " · 시뮬레이터" if stream_types.from_simulator(st.template) else " · 로컬"
+            info = [stream_types.LABELS.get(st.stype, st.template) + source, view.src_size, rate, target, f"UDP {st.port}",
                     f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", view.extra or "-"]
         else:
             labels = ["템플릿", "필드", "수신 주기", "목표 주기", "포트", "받은 메시지", "마지막 수신", "메시지 크기"]
