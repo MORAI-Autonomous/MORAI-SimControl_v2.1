@@ -795,13 +795,14 @@ class SimControlApp:
 
     def _add_log_row(self, e: log_store.LogEntry) -> None:
         color = LEVEL_COLORS.get(e.level, C_MUTED)
-        with dpg.table_row(parent="log_table"):
-            stamp = dpg.add_text(e.stamp, color=C_FAINT)
-            if self.mono_font:
-                dpg.bind_item_font(stamp, self.mono_font)
-            dpg.add_text(e.level, color=color)
-            dpg.add_text(e.source, color=C_MUTED)
-            dpg.add_text(e.text, color=C_TEXT if e.level == "INFO" else color)
+        # Explicit parents: see view_area._fill_sources (callbacks run on another thread)
+        row = dpg.add_table_row(parent="log_table")
+        stamp = dpg.add_text(e.stamp, color=C_FAINT, parent=row)
+        if self.mono_font:
+            dpg.bind_item_font(stamp, self.mono_font)
+        dpg.add_text(e.level, color=color, parent=row)
+        dpg.add_text(e.source, color=C_MUTED, parent=row)
+        dpg.add_text(e.text, color=C_TEXT if e.level == "INFO" else color, parent=row)
         rows = dpg.get_item_children("log_table", 1) or []
         for row in rows[:max(0, len(rows) - LOG_ROWS_MAX)]:
             dpg.delete_item(row)
@@ -835,6 +836,10 @@ class SimControlApp:
 
     def run(self) -> None:
         dpg.create_context()
+        # Run widget callbacks on this thread, between frames. DearPyGui otherwise runs them on its own
+        # thread, which shares the implicit container stack with this loop: rows built in a callback
+        # (the interface list) and rows built here (the log) ended up in each other's tables.
+        dpg.configure_app(manual_callback_management=True)
         self.build()
         dpg.create_viewport(title=TITLE, width=1440, height=900, min_width=960, min_height=640)
         dpg.set_viewport_resize_callback(lambda: self._apply_layout())
@@ -848,6 +853,7 @@ class SimControlApp:
             self._heartbeat = time.monotonic()
             # An exception here used to end the loop and leave a frozen window; report it and keep going.
             try:
+                dpg.run_callbacks(dpg.get_callback_queue())
                 ui_queue.drain()
                 self._pump_log()
                 self.view_area.tick()

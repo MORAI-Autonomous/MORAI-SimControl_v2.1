@@ -452,18 +452,20 @@ class ViewArea:
         dpg.delete_item("va_src_table", children_only=True, slot=1)
         open_ports = {v.stream.port for v in self.views if v}
         for st in streams:
-            with dpg.table_row(parent="va_src_table"):
-                dpg.add_text(st.kind)
-                owner = f" · {', '.join(st.entities)}" if st.entities else ""
-                dpg.add_text(f"{st.name}{owner}  ({st.template})")
-                dpg.add_text(str(st.port))
-                dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT)
-                if st.port in open_ports:
-                    dpg.add_text("표시 중", color=C_ACCENT)
-                elif st.supported:
-                    dpg.add_button(label="추가", callback=lambda s, a, u: self.add_view(u), user_data=st)
-                else:
-                    dpg.add_text("다음 단계", color=C_FAINT)
+            # Explicit parents only: callbacks run on DearPyGui's own thread, and the implicit container
+            # stack is shared with the UI loop, so rows could land in another table (the log)
+            row = dpg.add_table_row(parent="va_src_table")
+            dpg.add_text(st.kind, parent=row)
+            owner = f" · {', '.join(st.entities)}" if st.entities else ""
+            dpg.add_text(f"{st.name}{owner}  ({st.template})", parent=row)
+            dpg.add_text(str(st.port), parent=row)
+            dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT, parent=row)
+            if st.port in open_ports:
+                dpg.add_text("표시 중", color=C_ACCENT, parent=row)
+            elif st.supported:
+                dpg.add_button(label="추가", callback=lambda s, a, u: self.add_view(u), user_data=st, parent=row)
+            else:
+                dpg.add_text("다음 단계", color=C_FAINT, parent=row)
         n_cam = sum(1 for s in streams if s.supported)
         dpg.set_value("va_src_note", f"{len(streams)}개 · 표시 가능 {n_cam}개")
 
@@ -556,9 +558,9 @@ class ViewArea:
                     view.list_cols = cols  # type: ignore[attr-defined]
                 dpg.delete_item(tbl, children_only=True, slot=1)
                 for r in rows:
-                    with dpg.table_row(parent=tbl):
-                        for cell in r:
-                            dpg.add_text(cell)
+                    row = dpg.add_table_row(parent=tbl)
+                    for cell in r:
+                        dpg.add_text(cell, parent=row)
                 dpg.set_value(view.tag("cnote"), summary)
             return
         if view.ctype == CHART_RATE:
@@ -671,12 +673,12 @@ class ViewArea:
             dpg.delete_item(tbl, children_only=True, slot=1)
             labels = [r["variable_name"] or r["name"] for r in rows]
             for n, r in enumerate(rows):
-                with dpg.table_row(parent=tbl):
-                    name = dpg.add_text(labels[n], color=C_MUTED, tag=view.tag(f"n{n}"))
-                    with dpg.tooltip(name):
-                        dpg.add_text(labels[n])
-                    dpg.add_text(str(r.get("type", "")).lower(), color=C_FAINT)
-                    dpg.add_text("-", tag=view.tag(f"f{n}"))
+                row = dpg.add_table_row(parent=tbl)
+                name = dpg.add_text(labels[n], color=C_MUTED, tag=view.tag(f"n{n}"), parent=row)
+                tip = dpg.add_tooltip(name)
+                dpg.add_text(labels[n], parent=tip)
+                dpg.add_text(str(r.get("type", "")).lower(), color=C_FAINT, parent=row)
+                dpg.add_text("-", tag=view.tag(f"f{n}"), parent=row)
             view.row_names = names
             view.prev_values = {}
             self._fit_names(view)

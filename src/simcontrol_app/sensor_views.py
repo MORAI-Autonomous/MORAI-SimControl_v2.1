@@ -321,12 +321,38 @@ class RadarStream:
         r = step
         while r <= self.range_m + 1e-6:
             cv2.circle(img, origin, int(r * scale), (55, 60, 70), 1, cv2.LINE_AA)
-            cv2.putText(img, f"{r:.0f} m", (origin[0] + 4, origin[1] - int(r * scale) + 14),
+            cv2.putText(img, f"{r:g} m", (origin[0] + 4, origin[1] - int(r * scale) + 14),
                         cv2.FONT_HERSHEY_SIMPLEX, font, (110, 115, 125), 1, cv2.LINE_AA)
             r += step
         cv2.line(img, (origin[0], 0), (origin[0], self.H), (45, 50, 60), 1)
+        # Lateral scale along the bottom: left of the sensor is +, as in the list
+        k = 0
+        while True:
+            k += 1
+            dx = int(k * step * scale)
+            if origin[0] - dx < 30:
+                break
+            for sign in (1, -1):
+                x = origin[0] - sign * dx
+                cv2.line(img, (x, self.H - 1), (x, self.H - 7), (110, 115, 125), 1)
+                cv2.putText(img, f"{sign * k * step:+g}", (x - 14, self.H - 10), cv2.FONT_HERSHEY_SIMPLEX,
+                            font * 0.9, (110, 115, 125), 1, cv2.LINE_AA)
         cv2.drawMarker(img, origin, (230, 230, 230), cv2.MARKER_TRIANGLE_UP, 14, 2)
         return img
+
+    def _legend(self, img: np.ndarray, entries: List[tuple]) -> None:
+        """Colour key in the top left corner (cv2 text is ASCII only)."""
+        font = 0.35 + 0.15 * min(2.0, self.H / 400)
+        line = int(18 * font / 0.45)
+        x0, y0 = 10, 10
+        w = max(cv2.getTextSize(t, cv2.FONT_HERSHEY_SIMPLEX, font, 1)[0][0] for t, _c in entries) + 34
+        cv2.rectangle(img, (x0, y0), (x0 + w, y0 + line * len(entries) + 8), (36, 38, 46), -1)
+        cv2.rectangle(img, (x0, y0), (x0 + w, y0 + line * len(entries) + 8), (70, 75, 90), 1)
+        for n, (text, color) in enumerate(entries):
+            y = y0 + 6 + line * n + line // 2
+            cv2.rectangle(img, (x0 + 8, y - 5), (x0 + 18, y + 5), color, -1)
+            cv2.putText(img, text, (x0 + 26, y + 5), cv2.FONT_HERSHEY_SIMPLEX, font, (220, 220, 220), 1,
+                        cv2.LINE_AA)
 
     def _clamped(self, forward: float, left: float) -> tuple:
         """Pixel of a point, and whether it lies outside the drawn range (then pinned to the edge)."""
@@ -347,18 +373,24 @@ class RadarStream:
                     cv2.drawMarker(img, p, doppler_bgr(v), cv2.MARKER_TRIANGLE_UP, r * 4, 1)
                 else:
                     cv2.circle(img, p, r, doppler_bgr(v), -1, cv2.LINE_AA)
+            self._legend(img, [("away  (doppler > +0.3)", doppler_bgr(1.0)),
+                               ("approach  (< -0.3)", doppler_bgr(-1.0)), ("about 0", doppler_bgr(0.0))])
         else:
             palette = [(80, 220, 245), (90, 200, 120), (240, 160, 80), (200, 120, 240), (120, 160, 255)]
+            classes: dict = {}
             for o in view["objects"]:
                 h = o["classification_color_hash_rgba"]
                 color = ((h >> 8) & 255, (h >> 16) & 255, (h >> 24) & 255) if h else \
                     palette[o.get("semantic_class_id", 0) % len(palette)]
+                classes[o.get("semantic_class_id", 0)] = color
                 p, _out = self._clamped(o["center_x_meters"], o["center_y_meters"])
                 bw, bh = int(5 * k), int(8 * k)
                 cv2.rectangle(img, (p[0] - bw, p[1] - bh), (p[0] + bw, p[1] + bh), color, 2)
                 cv2.putText(img, f"{o['object_id'][:4]} c{o.get('semantic_class_id', 0)}",
                             (p[0] + bw + 4, p[1] + 4), cv2.FONT_HERSHEY_SIMPLEX, font, (225, 225, 225), 1,
                             cv2.LINE_AA)
+            if classes:
+                self._legend(img, [(f"class {c}", col) for c, col in sorted(classes.items())])
         return img
 
     def _draw_3d(self, pts: List[tuple]) -> np.ndarray:
