@@ -68,8 +68,14 @@ def _index() -> Dict[str, str]:
         return _by_name
 
 
+# Built-in templates the simulator renamed: a simulator before the rename, or a suite saved before
+# it, still reports the old name (MSVM-3224)
+RENAMED = {"Camera RGB": "Camera Compressed"}
+
+
 def find_template(name: str) -> Optional[str]:
     """Local file of a simulator template name: by the name inside the file, then by file name."""
+    name = RENAMED.get(name, name)
     path = _index().get(name)
     if path:
         return path
