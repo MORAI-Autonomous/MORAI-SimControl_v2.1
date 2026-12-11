@@ -14,7 +14,9 @@ import numpy as np
 from receivers.camera_depth_receiver import CameraDepthReceiver
 from receivers.camera_semantic_receiver import CameraSemanticReceiver
 
-DEPTH_COLORS = ["시뮬레이터", "흑백", "Turbo"]   # 시뮬레이터: the editor's depth view (near red, far blue)
+# 시뮬레이터 is the editor's depth preview exactly (CameraDepth.usf): cv2 TURBO indexed by
+# int((1 - depth / MaxDepth) * 255), sky black, MaxDepth 200 m by default (UDepthParameter)
+DEPTH_COLORS = ["시뮬레이터 (Turbo)", "흑백"]
 DEPTH_SCALES = ["MORAI 0-255", "Raw 32FC1"]
 DEPTH_SCALE_M = 200.0 / 255.0   # MORAI depth: 0-255 over 0-200 m
 
@@ -26,8 +28,8 @@ def depth_to_bgr(depth_m: np.ndarray, max_m: float, color: str) -> np.ndarray:
     norm = np.clip(depth_m / max_m, 0.0, 1.0)
     gray = ((1.0 - norm) * 255.0).astype(np.uint8)
     gray[~valid] = 0
-    if color in ("Turbo", "시뮬레이터"):
-        out = cv2.applyColorMap(gray, cv2.COLORMAP_TURBO if color == "Turbo" else cv2.COLORMAP_JET)
+    if color != "흑백":
+        out = cv2.applyColorMap(gray, cv2.COLORMAP_TURBO)
         out[~valid] = 0
         return out
     return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
