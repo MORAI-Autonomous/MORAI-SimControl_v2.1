@@ -423,7 +423,8 @@ class RadarStream:
         while r <= self.range_m + 1e-6:
             # Front half only: the radar looks forward, and the full ring would cross the lateral labels
             cv2.ellipse(img, (ox, oy), (int(r * scale),) * 2, 0, 180, 360, (60, 66, 80), 1, cv2.LINE_AA)
-            cv2.putText(img, f"{r:g} m", (ox + 4, oy - int(r * scale) + 14), cv2.FONT_HERSHEY_SIMPLEX, font * 0.85,
+            # Number only, at the ring's right foot: the centre line is where the objects usually are
+            cv2.putText(img, f"{r:g}", (ox + int(r * scale) + 3, oy - 5), cv2.FONT_HERSHEY_SIMPLEX, font * 0.8,
                         (110, 115, 125), 1, cv2.LINE_AA)
             r += r_step
         cv2.drawMarker(img, (ox, oy), (230, 230, 230), cv2.MARKER_TRIANGLE_UP, 14, 2)
