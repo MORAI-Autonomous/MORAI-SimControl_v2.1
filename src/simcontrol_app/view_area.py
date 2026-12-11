@@ -211,7 +211,7 @@ class ViewArea:
         with dpg.group(parent=parent, tag="va_outer", horizontal=True):
             with dpg.child_window(tag="va_left", border=False):
                 with dpg.group(horizontal=True):
-                    dpg.add_button(tag="va_btn_src", label="▲ 센서 리스트", callback=self._toggle_sources)
+                    dpg.add_button(tag="va_btn_src", label="▲ 인터페이스 목록", callback=self._toggle_sources)
                     dpg.bind_item_theme("va_btn_src", "th_primary")
                     dpg.add_spacer(width=16)
                     dpg.add_text("배치", color=C_MUTED)
@@ -220,7 +220,7 @@ class ViewArea:
                                        callback=lambda s, a, u: self._set_layout(u), user_data=key)
                     dpg.add_spacer(width=16)
                     dpg.add_button(tag="va_btn_freeze", label="모두 정지", callback=self._freeze_all)
-                with dpg.child_window(tag="va_sources", height=160, show=True, border=True):
+                with dpg.child_window(tag="va_sources", height=225, show=True, border=True):
                     with dpg.group(horizontal=True):
                         dpg.add_text("시뮬레이터가 보내는 데이터 스트림", color=C_TEXT)
                         dpg.add_button(label="새로 고침", callback=self.refresh_sources)
@@ -373,7 +373,7 @@ class ViewArea:
     def _toggle_sources(self) -> None:
         show = not dpg.is_item_shown("va_sources")
         dpg.configure_item("va_sources", show=show)
-        dpg.configure_item("va_btn_src", label="▲ 센서 리스트" if show else "▼ 센서 리스트")
+        dpg.configure_item("va_btn_src", label="▲ 인터페이스 목록" if show else "▼ 인터페이스 목록")
         if show:
             self.refresh_sources()
         self._apply_views()
@@ -722,7 +722,7 @@ class ViewArea:
         dpg.configure_item("va_left", width=left_w, height=left_h)
         dpg.configure_item("va_inspect", width=INSPECT_W if side else width,
                            height=height if side else INSPECT_BELOW_H)
-        sources_h = 170 if dpg.is_item_shown("va_sources") else 0
+        sources_h = 235 if dpg.is_item_shown("va_sources") else 0
         grid_w = left_w
         grid_h = left_h - 60 - sources_h
         box_w = int((grid_w - 24 - 8 * (cols - 1)) / cols)
