@@ -246,7 +246,9 @@ class RadarStream:
         self._smaller_since = 0.0
         self.mode = "위"            # "위" = 2D top view, else a common 3D View Type
         self.camera = self.HOME
-        self.view: Optional[dict] = None
+        self.view: Optional[dict] = None    # latest packet
+        self.shown: Optional[dict] = None   # packet in the picture; the list follows it
+        self._seq = 0
         self._parser = TemplateParser(tmpl_path)
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -314,7 +316,10 @@ class RadarStream:
         if now - self._last < 0.05:
             return
         self._last = now
-        self.view = build_detection_view(parsed) if self.detections else build_object_view(parsed)
+        view = build_detection_view(parsed) if self.detections else build_object_view(parsed)
+        self._seq += 1
+        view["seq"] = self._seq
+        self.view = view
         self._update_range(self._points(self.view))
         self._draw()
 
@@ -327,6 +332,9 @@ class RadarStream:
         with self._draw_lock:
             pts = self._points(view)
             img = self._draw_3d(pts) if self.is_3d else self._draw_top(view, pts)
+            cv2.putText(img, f"#{view['seq']}", (img.shape[1] - 70, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                        (110, 115, 125), 1, cv2.LINE_AA)
+            self.shown = view  # the list shows this same packet
         n = len(pts)
         self._on_frame(img, f"{'검출' if self.detections else '객체'} {n} · 범위 {self.range_m:.0f} m")
 
@@ -495,8 +503,8 @@ class RadarStream:
         return img
 
     def list_table(self, limit: int = 200) -> tuple:
-        """(summary, column names, rows of text) for the list chart."""
-        view = self.view
+        """(summary, column names, rows of text) for the list chart: the packet in the picture."""
+        view = self.shown
         if view is None:
             return "수신 대기", [], []
         if self.detections:
@@ -514,7 +522,7 @@ class RadarStream:
                      f"{o['center_y_meters']:.1f}", f"{o['center_z_meters']:.1f}",
                      f"{o['velocity_x_meters_per_second']:.1f}", f"{o['velocity_y_meters_per_second']:.1f}"]
                     for o in items[:limit]]
-        summary = (f"RX {view['seconds']}.{view['nanos']:09d} · reported {view['reported_count']} · "
+        summary = (f"#{view['seq']} · RX {view['seconds']}.{view['nanos']:09d} · reported {view['reported_count']} · "
                    f"parsed {len(items)}" + (f" · 가까운 {limit}개만" if len(items) > limit else ""))
         return summary, cols, rows
 
