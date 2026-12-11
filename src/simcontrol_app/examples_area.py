@@ -234,8 +234,10 @@ class ExamplesArea:
         self.chaser.stop()
 
     def on_status(self, status: Dict[str, Any]) -> None:
-        # Nothing to drive once the run ends
-        if status.get("state") not in ("SCENARIO_STATE_PLAYING", "SCENARIO_STATE_PAUSED"):
+        # Nothing to drive once the run ends (a function armed before the run waits for it instead)
+        running = status.get("state") in ("SCENARIO_STATE_PLAYING", "SCENARIO_STATE_PAUSED")
+        was, self._was_running = getattr(self, "_was_running", running), running
+        if was and not running:
             if any(f.running for f in self.followers.values()):
                 self.stop_all()
             self.chaser.stop()

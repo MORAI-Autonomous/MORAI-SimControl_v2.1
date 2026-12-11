@@ -231,6 +231,10 @@ class PathFollower:
         pid = Pid(p_gain=0.075, i_gain=0.0001, d_gain=0.025, sampling_time=period)
         pursuit = PurePursuit(lfd_gain=0.65, wheelbase=WHEELBASE, min_lfd=13, max_lfd=30)
         try:
+            from simcontrol_app.sim_checks import wait_until_playing
+            if not wait_until_playing(self._call, self._stop, lambda: setattr(self, "state", "시나리오 재생 대기")):
+                self.state = "정지"
+                return
             self.state = "경로 만드는 중"
             self._build_path(self._call("GetEntityState", entity_id=self.entity_id))
             self.state = "주행 중"

@@ -17,7 +17,7 @@ import numpy as np
 
 from autonomous_driving.control.pid import Pid
 from simcontrol_app import log_store
-from simcontrol_app.sim_checks import prepare_run
+from simcontrol_app.sim_checks import prepare_run, wait_until_playing
 from transport.proto_client import ProtoCallError
 from utils import ui_queue
 
@@ -70,6 +70,9 @@ class Chaser:
         cfg = self.cfg
         armed = cfg["trigger_kph"] <= 0
         try:
+            if not wait_until_playing(self._call, self._stop, lambda: setattr(self, "state", "시나리오 재생 대기")):
+                self.state = "정지"
+                return
             self.state = "대상 출발 대기" if not armed else "추격 중"
             while not self._stop.is_set():
                 t0 = time.perf_counter()
