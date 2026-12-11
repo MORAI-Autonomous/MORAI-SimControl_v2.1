@@ -315,14 +315,34 @@ class SimControlApp:
                             with dpg.group():
                                 with dpg.group(horizontal=True):
                                     dpg.add_input_text(tag="in_suite", hint="Suite 경로 (.msuite)", width=-90)
-                                    dpg.add_button(label="찾기", width=-1, callback=lambda: dpg.show_item("dlg_suite"))
+                                    dpg.add_button(label="찾기", width=-1, callback=self._browse_suite)
                                 dpg.add_button(tag="btn_open_suite", label="열고 시작", width=-1, height=36,
                                                callback=self._on_open_suite)
                                 dpg.add_text("", tag="st_suite", color=C_MUTED, wrap=card_w - 30)
-        with dpg.file_dialog(tag="dlg_suite", show=False, modal=True, width=760, height=480,
-                             callback=lambda s, a: dpg.set_value("in_suite", a.get("file_path_name", ""))):
-            dpg.add_file_extension(".msuite", color=C_ACCENT)
-            dpg.add_file_extension(".*")
+
+    def _browse_suite(self) -> None:
+        # The system's own open dialog (Windows Explorer style) instead of DearPyGui's drawn one. Tk runs on
+        # its own thread so the UI keeps drawing while the dialog is open.
+        current = (dpg.get_value("in_suite") or "").strip().strip('"')
+        start = os.path.dirname(current) if current else ""
+
+        def worker() -> None:
+            path = ""
+            try:
+                import tkinter
+                from tkinter import filedialog
+                root = tkinter.Tk()
+                root.withdraw()
+                root.attributes("-topmost", True)
+                path = filedialog.askopenfilename(parent=root, title="Suite 열기", initialdir=start or None,
+                                                  filetypes=[("MORAI Suite", "*.msuite"), ("모든 파일", "*.*")])
+                root.destroy()
+            except Exception as exc:
+                ui_queue.post(lambda e=exc: log_store.error("앱", f"파일 대화상자를 열지 못했습니다: {e}"))
+                return
+            if path:
+                ui_queue.post(lambda p=os.path.normpath(path): dpg.set_value("in_suite", p))
+        threading.Thread(target=worker, daemon=True, name="suite-dialog").start()
 
     def _build_workspace(self) -> None:
         with dpg.child_window(tag="topbar", height=52, border=False):
