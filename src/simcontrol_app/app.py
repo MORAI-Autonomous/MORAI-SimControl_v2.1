@@ -25,6 +25,7 @@ from simcontrol_app.view_area import ViewArea
 from simcontrol_app.send_area import SendArea
 from simcontrol_app.examples_area import ExamplesArea
 from simcontrol_app.replay_area import ReplayArea
+from simcontrol_app.sim_settings import SimSettingsWindow
 from simcontrol_app.widgets import add_switch
 
 TITLE = "MORAI SimControl"
@@ -83,7 +84,7 @@ def _write_error_log(text: str) -> None:
         pass
 
 
-TB_CTRL_W = 330  # play/pause, stop and the run state, kept at the right edge
+TB_CTRL_W = 390  # play/pause, stop and the run state, kept at the right edge
 TB_HOME_W = 56  # back-to-connection button at the left edge
 
 
@@ -185,6 +186,7 @@ class SimControlApp:
                                   lambda: dpg.get_value("in_host").strip(), self.view_area.message_on_port)
         self.examples_area = ExamplesArea(self.link.call, lambda: self.link.connected)
         self.replay_area = ReplayArea(self.link.call, lambda: self.link.connected)
+        self.sim_settings = SimSettingsWindow(self.link.call, lambda: self.link.connected)
         self.summary: Dict[str, Any] = {}
         self.status: Dict[str, Any] = {}
         self.area = "view"
@@ -207,6 +209,7 @@ class SimControlApp:
             self._build_start()
         with dpg.window(tag="work_win", no_title_bar=True, no_move=True, no_resize=True, show=False):
             self._build_workspace()
+        self.sim_settings.build()
         dpg.set_primary_window("start_win", True)
 
     def _load_font(self) -> None:
@@ -369,6 +372,9 @@ class SimControlApp:
                         # its length never moves them.
                         dpg.add_button(tag="tb_play", label="▶", width=40, callback=self._play_pause)
                         dpg.add_button(label="■", width=40, callback=lambda: self._control("SCENARIO_ACTION_STOP"))
+                        dpg.add_button(tag="tb_settings", label="설정", width=56, callback=self.sim_settings.open)
+                        with dpg.tooltip("tb_settings"):
+                            dpg.add_text("시뮬레이션 설정 (Timestep · Flow)")
                         dpg.add_spacer(width=6)
                         dpg.add_text("●", tag="tb_dot", color=C_MUTED)
                         dpg.add_text("", tag="tb_state")

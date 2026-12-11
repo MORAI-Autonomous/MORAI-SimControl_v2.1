@@ -129,7 +129,7 @@ class Player:
                 if "WRONG_MODE" in text and "ManualControl" in text:
                     text += " · 차량의 Control Source 가 EXTERNAL_AD 여야 합니다"
                 elif "WRONG_MODE" in text and "StepSimulation" in text:
-                    text += " · 스텝 동기는 시간 모드 FIXED + client stepping 에서만 됩니다"
+                    text += " · 스텝 동기는 시간 모드 FIXED + client stepping 에서만 됩니다 (상단 [설정], 정지 후 변경)"
                 self.error, self.state = text, "오류"
         ui_queue.post(lambda: log_store.info("재현", f"{self.name} {self.state} ({self.index}/{self.total})")
                       if not self.error else log_store.error("재현", f"{self.name} 실패: {self.error}"))
@@ -212,7 +212,7 @@ class ReplayArea:
         dpg.add_radio_button(["시간 열대로", "시뮬레이션 한 스텝에 한 행"], tag="rp_fp_mode",
                              default_value="시간 열대로")
         dpg.add_checkbox(tag="rp_fp_save", label="스텝마다 데이터 저장 (네트워크 저장 옵션대로)")
-        dpg.add_text("스텝 모드는 시간 모드가 FIXED + client stepping 이어야 합니다.", color=C_FAINT,
+        dpg.add_text("스텝 모드는 시간 모드가 FIXED + client stepping 이어야 합니다 (상단 [설정]).", color=C_FAINT,
                      wrap=LEFT_W - 20)
 
     def _build_tp(self) -> None:
