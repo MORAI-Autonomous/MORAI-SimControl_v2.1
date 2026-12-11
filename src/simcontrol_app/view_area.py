@@ -162,7 +162,7 @@ class View:
     bad: int = 0
     vtype: str = ""
     ctype: str = ""
-    chart_hidden: bool = False
+    chart_hidden: bool = True  # charts start hidden; the header button shows them
 
     def tag(self, suffix: str) -> str:
         return f"view{self.index}_{suffix}"
