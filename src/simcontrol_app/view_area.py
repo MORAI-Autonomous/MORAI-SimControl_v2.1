@@ -441,7 +441,7 @@ class ViewArea:
 
         def work() -> List[Stream]:
             nets = self._call("ListNetworks").get("networks", [])
-            # The simulator's own templates (MSVM-3226); an older simulator refuses the fields and the
+            # The simulator's own templates (GetNetworkTemplates include_content); an older simulator refuses the fields and the
             # local files stand in
             names = sorted({n.get("template_name", "") for n in nets} - {""})
             try:

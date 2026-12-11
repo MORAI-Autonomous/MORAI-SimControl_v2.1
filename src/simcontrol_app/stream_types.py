@@ -7,7 +7,7 @@ camera_attributes.<kind>.image_data, a LiDAR template has lidar_attributes..., a
 templates can share a byte layout (Semantic and Instance are both BGRA8 images), so the fields are
 the only reliable way to tell them apart.
 
-A simulator with MSVM-3226 sends each template itself (GetNetworkTemplates include_content): that
+A newer simulator sends each template itself (GetNetworkTemplates include_content): that
 copy is written to a cache folder and used before the local file, so the fields are the ones the
 simulator sends with. An older simulator sends no content; the local file stands in then. When both
 exist and their fields differ, the template is marked so the viewer can say so.
@@ -75,7 +75,7 @@ def _index() -> Dict[str, str]:
 
 
 # Built-in templates the simulator renamed: a simulator before the rename, or a suite saved before
-# it, still reports the old name (MSVM-3224)
+# it, still reports the old name
 RENAMED = {"Camera RGB": "Camera Compressed"}
 
 

@@ -38,7 +38,7 @@ _DEPTH_DEBUG_DIR = os.path.join(_ROOT_DIR, "debug", "camera_depth")
 _DEPTH_DEBUG_SAVE_INTERVAL = 1.0
 _TEX_BLANK: list = [0.0] * (_TEX_W * _TEX_H * 4)
 
-_TPL_RGB = "Camera Compressed.tmpl"  # was "Camera RGB.tmpl" (simulator MSVM-3224)
+_TPL_RGB = "Camera Compressed.tmpl"  # was "Camera RGB.tmpl" before the simulator renamed it
 _TPL_DEPTH = "Camera Depth.tmpl"
 _TPL_SEMANTIC = "Camera Semantic.tmpl"
 _TPL_INSTANCE = "Camera Instance.tmpl"
