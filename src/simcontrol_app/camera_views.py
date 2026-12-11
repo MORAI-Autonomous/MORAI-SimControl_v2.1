@@ -69,12 +69,12 @@ class DepthStream:
 
 
 def size_text(n: int) -> str:
-    """Bytes of one frame as sent: exact bytes, with KB / MB beside them."""
+    """Bytes of one frame as sent, short enough for the inspector column."""
     if n >= 1 << 20:
-        return f"{n:,} B ({n / (1 << 20):.2f} MB)"
+        return f"{n / (1 << 20):.2f} MB"
     if n >= 1 << 10:
-        return f"{n:,} B ({n / (1 << 10):.0f} KB)"
-    return f"{n:,} B"
+        return f"{n / (1 << 10):.1f} KB"
+    return f"{n} B"
 
 
 class SegmentationStream:
