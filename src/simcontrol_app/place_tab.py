@@ -58,7 +58,7 @@ class PlaceTab:
                 dpg.add_radio_button([label for _, label in TYPES], tag="pt_type", default_value="차량",
                                      horizontal=True, callback=lambda: self._fill_models())
                 dpg.add_text("모델", color=C_MUTED)
-                dpg.add_combo([], tag="pt_model", width=-1)
+                self._stepped_combo("pt_model", -1)
                 with dpg.group(tag="pt_vehicle_opts"):
                     dpg.add_text("Control Source (누가 운전하나)", color=C_MUTED)
                     dpg.add_radio_button(CONTROL_SOURCES, tag="pt_cs", default_value="INTERNAL_AI")
@@ -87,7 +87,7 @@ class PlaceTab:
                     with dpg.group(tag="pt_ahead_opts", show=False):
                         with dpg.group(horizontal=True):
                             dpg.add_text("기준 차량", color=C_MUTED)
-                            dpg.add_combo([], tag="pt_ref", width=200)
+                            self._stepped_combo("pt_ref", 200)
                             dpg.add_text("앞으로", color=C_MUTED)
                             dpg.add_input_float(tag="pt_ahead", default_value=20.0, width=140, step=5.0,
                                                 format="%.0f m")
@@ -110,6 +110,21 @@ class PlaceTab:
                                  color=C_FAINT, wrap=700)
                     dpg.add_group(tag="pt_list")
         self._set_place_mode("view")
+
+    @staticmethod
+    def _stepped_combo(tag: str, width: int) -> None:
+        """[<] combo [>]: the buttons step through the items, wrapping at the ends."""
+        def step(_s: Any, _a: Any, delta: int) -> None:
+            items = dpg.get_item_configuration(tag).get("items") or []
+            if not items:
+                return
+            cur = dpg.get_value(tag)
+            i = items.index(cur) if cur in items else -delta
+            dpg.set_value(tag, items[(i + delta) % len(items)])
+        with dpg.group(horizontal=True):
+            dpg.add_button(label="<", width=28, callback=step, user_data=-1)
+            dpg.add_combo([], tag=tag, width=(width - 72) if width > 0 else -36)
+            dpg.add_button(label=">", width=28, callback=step, user_data=1)
 
     def show(self, visible: bool) -> None:
         dpg.configure_item("pt_body", show=visible)
