@@ -22,7 +22,7 @@ from receivers.camera_receiver import CameraReceiver
 from receivers.camera_sensor_receiver import CameraSensorReceiver, draw_bbox_overlays
 from simcontrol_app import log_store
 from simcontrol_app.message_receiver import MessageReceiver
-from simcontrol_app import sensor_views
+from simcontrol_app import camera_views, sensor_views, stream_types
 from utils import camera3d
 from utils import ui_queue
 from utils.project_paths import ROOT_DIR
@@ -45,13 +45,12 @@ CHANGE_HIGHLIGHT_SEC = 0.6
 WINDOW_SEC = 10.0
 CAPTURE_DIR = os.path.join(str(ROOT_DIR), "captures")
 
-TPL_RGB = "Camera RGB.tmpl"
-TPL_H264 = "Camera H264.tmpl"
 TPL_RGB_BBOX = "Camera With 2D_3D Bounding Box.tmpl"
-# Simulator template names whose .tmpl file here is spelled differently
-TEMPLATE_ALIASES = {"LiDAR PointCloud (UDP)": "LiDAR PointCloud", "Radar Object List": "RadarObjectList",
-                    "Radar Detection List": "RadarDetectionList"}
-CAMERA_TEMPLATES = {TPL_RGB: "RGB", TPL_H264: "H.264", TPL_RGB_BBOX: "RGB+BBox"}
+# Camera kinds shown as images here (BBox-only streams come later)
+CAMERA_IMAGE_TYPES = (stream_types.RGB, stream_types.H264, stream_types.RGB_BBOX, stream_types.DEPTH,
+                      stream_types.SEMANTIC, stream_types.INSTANCE)
+POINT_TYPES = (stream_types.LIDAR, stream_types.RADAR_OBJECTS, stream_types.RADAR_DETECTIONS)
+RADAR_TYPES = (stream_types.RADAR_OBJECTS, stream_types.RADAR_DETECTIONS)
 
 C_TEXT = (231, 232, 238)
 C_MUTED = (178, 179, 190)
@@ -61,17 +60,6 @@ C_WARN = (255, 191, 77)
 C_FAIL = (255, 97, 102)
 C_ACCENT = (52, 123, 255)
 C_ACCENT_TEXT = (168, 197, 255)
-
-
-def stream_kind(template: str) -> str:
-    low = template.lower()
-    if "camera" in low:
-        return "카메라"
-    if "lidar" in low:
-        return "LiDAR"
-    if "radar" in low:
-        return "레이더"
-    return "메시지"
 
 
 @dataclass
@@ -85,32 +73,32 @@ class Stream:
     entities: List[str]
 
     @property
-    def kind(self) -> str:
-        return stream_kind(self.template)
+    def tmpl_path(self) -> Optional[str]:
+        """Local template file, found by the template name inside it (stream_types)."""
+        return stream_types.find_template(self.template)
 
     @property
-    def tmpl(self) -> str:
-        """Template file name; ListNetworks reports it without the .tmpl suffix."""
-        name = TEMPLATE_ALIASES.get(self.template, self.template)
-        return name if name.endswith(".tmpl") else name + ".tmpl"
+    def stype(self) -> str:
+        """What the stream carries, from its template's fields (stream_types constants)."""
+        return stream_types.classify(self.tmpl_path)
+
+    @property
+    def kind(self) -> str:
+        return stream_types.group(self.stype)
 
     @property
     def is_camera(self) -> bool:
-        return self.tmpl in CAMERA_TEMPLATES
+        return self.stype in CAMERA_IMAGE_TYPES
 
     @property
     def is_image(self) -> bool:
         """Shown as an image (camera, or LiDAR / radar drawn into one)."""
-        return self.is_camera or self.tmpl in sensor_views.SENSOR_TEMPLATES
-
-    @property
-    def tmpl_path(self) -> Optional[str]:
-        return resolve_template_path(self.tmpl)
+        return self.is_camera or self.stype in POINT_TYPES
 
     @property
     def supported(self) -> bool:
         # Messages need a .tmpl file in templates/ to decode them.
-        return self.is_camera or self.tmpl in sensor_views.SENSOR_TEMPLATES or (self.kind == "메시지" and self.tmpl_path is not None)
+        return self.is_image or self.stype == stream_types.MESSAGE
 
 
 CHART_NONE = "없음"
@@ -122,11 +110,9 @@ TYPE_ROW_H = 28        # the View Type / Chart Type row
 
 
 def view_types(st: "Stream") -> List[str]:
-    if st.tmpl == sensor_views.TPL_LIDAR:
-        return list(sensor_views.VIEWS_3D)
-    if st.tmpl in (sensor_views.TPL_RADAR_OBJECTS, sensor_views.TPL_RADAR_DETECTIONS):
-        return list(sensor_views.VIEWS_3D)  # "위" is the 2D top view with range rings
-    if st.tmpl == TPL_RGB_BBOX:
+    if st.stype in POINT_TYPES:
+        return list(sensor_views.VIEWS_3D)  # radar: "위" is the 2D top view with range rings
+    if st.stype == stream_types.RGB_BBOX:
         return ["이미지+BBox", "이미지"]
     if st.is_camera:
         return ["이미지"]
@@ -134,9 +120,9 @@ def view_types(st: "Stream") -> List[str]:
 
 
 def chart_types(st: "Stream") -> List[str]:
-    if st.tmpl == sensor_views.TPL_LIDAR:
+    if st.stype == stream_types.LIDAR:
         return [CHART_RATE, CHART_POINTS]
-    if st.tmpl in (sensor_views.TPL_RADAR_OBJECTS, sensor_views.TPL_RADAR_DETECTIONS):
+    if st.stype in RADAR_TYPES:
         return [CHART_LIST, CHART_RATE]
     return [CHART_RATE]  # hiding is the header's 차트 숨기기 button
 
@@ -257,6 +243,24 @@ class ViewArea:
                                 dpg.add_text("범위", color=C_MUTED)
                                 dpg.add_combo(sensor_views.RANGE_CHOICES, tag="va_radar_range", width=-1,
                                               default_value="자동", callback=self._on_radar_option)
+                        with dpg.group(tag="va_depth", show=False):
+                            dpg.add_spacer(height=6)
+                            dpg.add_separator()
+                            with dpg.table(header_row=False, policy=dpg.mvTable_SizingStretchProp):
+                                dpg.add_table_column(init_width_or_weight=0.9)
+                                dpg.add_table_column(init_width_or_weight=1.4)
+                                with dpg.table_row():
+                                    dpg.add_text("색", color=C_FAINT)
+                                    dpg.add_combo(camera_views.DEPTH_COLORS, tag="va_dp_color", width=-1,
+                                                  callback=self._on_depth_option)
+                                with dpg.table_row():
+                                    dpg.add_text("값 단위", color=C_FAINT)
+                                    dpg.add_combo(camera_views.DEPTH_SCALES, tag="va_dp_scale", width=-1,
+                                                  callback=self._on_depth_option)
+                                with dpg.table_row():
+                                    dpg.add_text("최대 거리 (m)", color=C_FAINT)
+                                    dpg.add_input_float(tag="va_dp_max", width=-1, step=0, format="%.0f",
+                                                        on_enter=True, callback=self._on_depth_option)
                         with dpg.group(tag="va_lidar", show=False):
                             dpg.add_spacer(height=6)
                             dpg.add_separator()
@@ -288,6 +292,15 @@ class ViewArea:
                 dpg.add_text("최대 점 수", color=C_FAINT)
                 dpg.add_input_int(tag="va_li_max", width=-1, step=0, on_enter=True,
                                   callback=self._on_lidar_option)
+
+    def _on_depth_option(self) -> None:
+        v = self.views[self.selected] if self.selected is not None else None
+        if v is None or not isinstance(v.receiver, camera_views.DepthStream):
+            return
+        rx = v.receiver
+        rx.color = dpg.get_value("va_dp_color")
+        rx.scale = dpg.get_value("va_dp_scale")
+        rx.max_m = max(1.0, float(dpg.get_value("va_dp_max")))
 
     def _on_lidar_option(self) -> None:
         v = self.views[self.selected] if self.selected is not None else None
@@ -501,7 +514,7 @@ class ViewArea:
         dpg.configure_item(view.tag("title"), label=f"{stream.name}")
         dpg.delete_item(view.tag("tbl"), children_only=True, slot=1)
         dpg.set_value(view.tag("rate"), "대기")
-        log_store.info("보기", f"{stream.name} 수신 시작 · UDP {stream.port} · {CAMERA_TEMPLATES.get(stream.tmpl) or sensor_views.SENSOR_TEMPLATES.get(stream.tmpl, stream.template)}")
+        log_store.info("보기", f"{stream.name} 수신 시작 · UDP {stream.port} · {stream_types.LABELS.get(stream.stype, stream.template)}")
         if self.selected is None:
             self.selected = slot
         if self.layout == "1":
@@ -588,19 +601,27 @@ class ViewArea:
     def _make_receiver(self, view: View) -> Any:
         st = view.stream
         on_img = lambda img, extra, v=view: self._on_frame(v, img, extra)
-        if st.tmpl == sensor_views.TPL_LIDAR:
+        t = st.stype
+        if t == stream_types.LIDAR:
             return sensor_views.LidarStream(st.port, st.tmpl_path, on_img)
-        if st.tmpl in (sensor_views.TPL_RADAR_OBJECTS, sensor_views.TPL_RADAR_DETECTIONS):
-            return sensor_views.RadarStream(st.port, st.tmpl_path, st.tmpl == sensor_views.TPL_RADAR_DETECTIONS, on_img)
+        if t in RADAR_TYPES:
+            return sensor_views.RadarStream(st.port, st.tmpl_path, t == stream_types.RADAR_DETECTIONS, on_img)
         if not st.is_camera:
             return MessageReceiver(st.port, st.tmpl_path, lambda m, n, v=view: self._on_message(v, m, n))
-        if st.tmpl == TPL_RGB:
+        if t == stream_types.RGB:
             return CameraReceiver(ip="0.0.0.0", port=st.port, show=False,
                                   on_frame=lambda f, v=view: self._on_frame(v, f, ""))
-        if st.tmpl == TPL_H264:
+        if t == stream_types.H264:
             return CameraH264Receiver(ip="0.0.0.0", port=st.port,
                                       on_frame=lambda f, info, v=view: self._on_frame(v, f, ""))
-        return CameraSensorReceiver(ip="0.0.0.0", port=st.port, tmpl_path=resolve_template_path(TPL_RGB_BBOX),
+        if t == stream_types.DEPTH:
+            # The depth map becomes an image only when the view draws it
+            return camera_views.DepthStream(
+                st.port, lambda raw, extra, render, v=view: self._on_frame(v, raw, extra, overlay=render))
+        if t in (stream_types.SEMANTIC, stream_types.INSTANCE):
+            return camera_views.SegmentationStream(st.port, stream_types.LABELS[t],
+                                                   lambda f, extra, v=view: self._on_frame(v, f, extra))
+        return CameraSensorReceiver(ip="0.0.0.0", port=st.port, tmpl_path=st.tmpl_path or resolve_template_path(TPL_RGB_BBOX),
                                     on_packet=lambda p, v=view: self._on_bbox(v, p))
 
     def close_view(self, slot: Optional[int]) -> None:
@@ -886,7 +907,7 @@ class ViewArea:
         age = stats.get("age", stats.get("stale"))
         if st.is_image:
             labels = INFO_ROWS
-            info = [CAMERA_TEMPLATES.get(st.tmpl, st.template), view.src_size, rate, target, f"UDP {st.port}",
+            info = [stream_types.LABELS.get(st.stype, st.template), view.src_size, rate, target, f"UDP {st.port}",
                     f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", view.extra or "-"]
         else:
             labels = ["템플릿", "필드", "수신 주기", "목표 주기", "포트", "받은 메시지", "마지막 수신", "메시지 크기"]
@@ -916,6 +937,12 @@ class ViewArea:
             dpg.set_value("va_li_range", lidar.range_m)
             dpg.set_value("va_li_color", lidar.color)
             dpg.set_value("va_li_max", lidar.max_points)
+        depth = view.receiver if isinstance(view.receiver, camera_views.DepthStream) else None
+        dpg.configure_item("va_depth", show=depth is not None)
+        if depth is not None and not dpg.is_item_active("va_dp_max"):
+            dpg.set_value("va_dp_color", depth.color)
+            dpg.set_value("va_dp_scale", depth.scale)
+            dpg.set_value("va_dp_max", depth.max_m)
         radar = view.receiver if isinstance(view.receiver, sensor_views.RadarStream) else None
         dpg.configure_item("va_radar", show=radar is not None)
         if radar is not None:

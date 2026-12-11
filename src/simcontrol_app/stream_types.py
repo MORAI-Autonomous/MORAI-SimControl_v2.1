@@ -1,0 +1,141 @@
+"""What a stream carries, decided from its template's fields rather than from its name.
+
+The simulator's ListNetworks names each interface's template ("Radar Object List", "Camera Depth").
+The template file here is found by the name inside it (messageTemplate.name), so file names need not
+match. Its fields then say what the stream is: the image field of a camera template is
+camera_attributes.<kind>.image_data, a LiDAR template has lidar_attributes..., and so on. Two
+templates can share a byte layout (Semantic and Instance are both BGRA8 images), so the fields are
+the only reliable way to tell them apart.
+
+The simulator does not yet send a template's fields (GetNetworkTemplates has the name, data types
+and description only); until it does, the local file stands in, and a stream whose local template
+does not match what arrives shows a warning.
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+from typing import Dict, List, Optional
+
+from utils.template_paths import iter_template_paths, resolve_template_path
+
+RGB = "rgb"
+H264 = "h264"
+RGB_BBOX = "rgb_bbox"
+DEPTH = "depth"
+SEMANTIC = "semantic"
+INSTANCE = "instance"
+BBOX_2D = "bbox_2d"
+BBOX_3D = "bbox_3d"
+LIDAR = "lidar"
+RADAR_OBJECTS = "radar_objects"
+RADAR_DETECTIONS = "radar_detections"
+MESSAGE = "message"     # any other template: shown as a field table
+UNKNOWN = "unknown"     # no template file here
+
+CAMERA = (RGB, H264, RGB_BBOX, DEPTH, SEMANTIC, INSTANCE, BBOX_2D, BBOX_3D)
+LABELS = {RGB: "카메라 RGB", H264: "카메라 H.264", RGB_BBOX: "카메라 RGB+BBox", DEPTH: "카메라 Depth",
+          SEMANTIC: "카메라 Semantic", INSTANCE: "카메라 Instance", BBOX_2D: "카메라 BBox 2D",
+          BBOX_3D: "카메라 BBox 3D", LIDAR: "LiDAR", RADAR_OBJECTS: "레이더 객체", RADAR_DETECTIONS: "레이더 검출",
+          MESSAGE: "메시지", UNKNOWN: "템플릿 없음"}
+
+_lock = threading.Lock()
+_by_name: Optional[Dict[str, str]] = None
+_kinds: Dict[str, str] = {}
+
+
+def _load(path: str) -> dict:
+    with open(path, encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
+def _index() -> Dict[str, str]:
+    """Template name inside each local file -> path (built once)."""
+    global _by_name
+    with _lock:
+        if _by_name is None:
+            found: Dict[str, str] = {}
+            for path in iter_template_paths() or ():
+                try:
+                    name = _load(path).get("messageTemplate", {}).get("name")
+                except (OSError, ValueError):
+                    continue
+                if name:
+                    found.setdefault(str(name), path)
+            _by_name = found
+        return _by_name
+
+
+def find_template(name: str) -> Optional[str]:
+    """Local file of a simulator template name: by the name inside the file, then by file name."""
+    path = _index().get(name)
+    if path:
+        return path
+    return resolve_template_path(name if name.endswith(".tmpl") else name + ".tmpl")
+
+
+def _variables(template: dict) -> List[str]:
+    out: List[str] = []
+    for seg in template.get("messageTemplate", {}).get("segmentList", []) or []:
+        for field in seg.get("fieldList", []) or []:
+            out.append(str(field.get("variableName", "")))
+    return out
+
+
+def classify_fields(variables: List[str]) -> str:
+    v = set(variables)
+    joined = " ".join(variables)
+    if "camera_attributes.depth.image_data" in v:
+        return DEPTH
+    if "camera_attributes.semantic.image_data" in v:
+        return SEMANTIC
+    if "camera_attributes.instance.image_data" in v:
+        return INSTANCE
+    if "camera_attributes.h264.data" in v:
+        return H264
+    has_jpg = "camera_attributes.compressed.image_data" in v
+    has_box = "bounding_box_2d." in joined or "bounding_box_3D8_points." in joined
+    if has_jpg:
+        return RGB_BBOX if has_box else RGB
+    if "bounding_box_3D8_points." in joined:
+        return BBOX_3D
+    if "bounding_box_2d." in joined:
+        return BBOX_2D
+    if "lidar_attributes.lidar_sensor_data.point_cloud.data" in v:
+        return LIDAR
+    if "radar_attributes.radar_sensor_data.detection_count" in v:
+        return RADAR_DETECTIONS
+    if "radar_attributes.radar_sensor_data.object_count" in v:
+        return RADAR_OBJECTS
+    return MESSAGE
+
+
+def classify(path: Optional[str]) -> str:
+    if not path:
+        return UNKNOWN
+    with _lock:
+        if path in _kinds:
+            return _kinds[path]
+    try:
+        kind = classify_fields(_variables(_load(path)))
+    except (OSError, ValueError):
+        kind = UNKNOWN
+    with _lock:
+        _kinds[path] = kind
+    return kind
+
+
+def kind_of(template_name: str) -> str:
+    return classify(find_template(template_name))
+
+
+def group(kind: str) -> str:
+    """Interface list column: 카메라 / LiDAR / 레이더 / 메시지."""
+    if kind in CAMERA:
+        return "카메라"
+    if kind == LIDAR:
+        return "LiDAR"
+    if kind in (RADAR_OBJECTS, RADAR_DETECTIONS):
+        return "레이더"
+    return "메시지"
