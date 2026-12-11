@@ -135,10 +135,10 @@ def view_types(st: "Stream") -> List[str]:
 
 def chart_types(st: "Stream") -> List[str]:
     if st.tmpl == sensor_views.TPL_LIDAR:
-        return [CHART_RATE, CHART_POINTS, CHART_NONE]
+        return [CHART_RATE, CHART_POINTS]
     if st.tmpl in (sensor_views.TPL_RADAR_OBJECTS, sensor_views.TPL_RADAR_DETECTIONS):
-        return [CHART_LIST, CHART_RATE, CHART_NONE]
-    return [CHART_RATE, CHART_NONE]
+        return [CHART_LIST, CHART_RATE]
+    return [CHART_RATE]  # hiding is the header's 차트 숨기기 button
 
 
 @dataclass
@@ -517,10 +517,13 @@ class ViewArea:
     def _align_close(self, slot: int) -> None:
         """Keep the x button at the right edge of the view's header (needs the drawn item sizes)."""
         box, cb = f"view{slot}_box", f"view{slot}_cbtn"
-        if not (dpg.is_item_shown(box) and dpg.is_item_visible(cb)):
+        # Child windows report no rect_min; their position and the button's rect do
+        cb_state = dpg.get_item_state(cb)
+        if not dpg.is_item_shown(box) or "rect_max" not in cb_state:
             return
-        used = dpg.get_item_rect_max(cb)[0] - dpg.get_item_rect_min(box)[0]
-        width = int(dpg.get_item_rect_size(box)[0] - used - 30 - 30)
+        box_x = dpg.get_item_pos(box)[0]
+        used = cb_state["rect_max"][0] - box_x
+        width = int(dpg.get_item_width(box) - used - 30 - 30)
         if width != dpg.get_item_width(f"view{slot}_hsp"):
             dpg.configure_item(f"view{slot}_hsp", width=max(4, width))
 
@@ -878,7 +881,10 @@ class ViewArea:
                 late = stats.get("late", 0)
                 dpg.set_value(view.tag("rate"), f"{stats['rate']:.1f} Hz" + (" · 정지" if view.frozen else ""))
                 dpg.configure_item(view.tag("dot"), color=C_WARN if late or stats["age"] > 1.0 else C_PASS)
-            self._align_close(view.index)
+            try:
+                self._align_close(view.index)
+            except Exception:
+                pass  # cosmetic; never stop the refresh
             if view.ctype != CHART_NONE and not view.chart_hidden:
                 self._update_chart(view, stats)
             if view.index == self.selected:
