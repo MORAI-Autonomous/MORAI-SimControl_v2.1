@@ -44,6 +44,9 @@ CAPTURE_DIR = os.path.join(str(ROOT_DIR), "captures")
 TPL_RGB = "Camera RGB.tmpl"
 TPL_H264 = "Camera H264.tmpl"
 TPL_RGB_BBOX = "Camera With 2D_3D Bounding Box.tmpl"
+# Simulator template names whose .tmpl file here is spelled differently
+TEMPLATE_ALIASES = {"LiDAR PointCloud (UDP)": "LiDAR PointCloud", "Radar Object List": "RadarObjectList",
+                    "Radar Detection List": "RadarDetectionList"}
 CAMERA_TEMPLATES = {TPL_RGB: "RGB", TPL_H264: "H.264", TPL_RGB_BBOX: "RGB+BBox"}
 
 C_TEXT = (231, 232, 238)
@@ -84,7 +87,8 @@ class Stream:
     @property
     def tmpl(self) -> str:
         """Template file name; ListNetworks reports it without the .tmpl suffix."""
-        return self.template if self.template.endswith(".tmpl") else self.template + ".tmpl"
+        name = TEMPLATE_ALIASES.get(self.template, self.template)
+        return name if name.endswith(".tmpl") else name + ".tmpl"
 
     @property
     def is_camera(self) -> bool:
