@@ -95,6 +95,11 @@ class Stream:
         return self.tmpl in CAMERA_TEMPLATES
 
     @property
+    def is_image(self) -> bool:
+        """Shown as an image (camera, or LiDAR / radar drawn into one)."""
+        return self.is_camera or self.tmpl in sensor_views.SENSOR_TEMPLATES
+
+    @property
     def tmpl_path(self) -> Optional[str]:
         return resolve_template_path(self.tmpl)
 
@@ -365,7 +370,7 @@ class ViewArea:
     def message_on_port(self, port: int) -> Optional[Dict[str, Any]]:
         """Latest decoded message of an open message view on this port (None if none is open)."""
         for v in self.views:
-            if v is not None and not v.stream.is_camera and v.stream.port == port:
+            if v is not None and not v.stream.is_image and v.stream.port == port:
                 return v.message or {}
         return None
 
@@ -541,7 +546,7 @@ class ViewArea:
             row = pos // cols
             dpg.move_item(f"view{slot}_box", parent=f"va_row{row}")
             dpg.configure_item(f"view{slot}_box", show=True, width=box_w, height=box_h)
-            is_cam = self.views[slot].stream.is_camera
+            is_cam = self.views[slot].stream.is_image
             dpg.configure_item(f"view{slot}_img", width=img_w, height=img_h, show=is_cam)
             dpg.configure_item(f"view{slot}_tbl", height=img_h, show=not is_cam)
             self.views[slot].name_px = int((box_w - 40) * NAME_COL_SHARE) - 20
@@ -583,7 +588,7 @@ class ViewArea:
         target = f"{st.hz} Hz" if st.hz else "-"
         rate = f"{stats['rate']:.1f} Hz" if "rate" in stats else "-"
         age = stats.get("age", stats.get("stale"))
-        if st.is_camera:
+        if st.is_image:
             labels = INFO_ROWS
             info = [CAMERA_TEMPLATES.get(st.tmpl, st.template), view.src_size, rate, target, f"UDP {st.port}",
                     f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", view.extra or "-"]
@@ -610,7 +615,7 @@ class ViewArea:
             dpg.set_value(f"va_int{n}", v)
         dpg.configure_item("va_int3", color=C_WARN if color == C_WARN else (C_PASS if vals[3] == "없음" else C_TEXT))
         dpg.configure_item("va_btn_freeze_one", label="재개" if view.frozen else "정지")
-        dpg.configure_item("va_btn_save", label="프레임 저장 (PNG)" if st.is_camera else "현재 값 저장 (CSV)")
+        dpg.configure_item("va_btn_save", label="프레임 저장 (PNG)" if st.is_image else "현재 값 저장 (CSV)")
 
     # ---- actions ------------------------------------------------------------
 
@@ -631,7 +636,7 @@ class ViewArea:
             return
         view = self.views[self.selected]
         os.makedirs(CAPTURE_DIR, exist_ok=True)
-        if not view.stream.is_camera:
+        if not view.stream.is_image:
             self._save_message(view)
             return
         if view.last_frame is None:
