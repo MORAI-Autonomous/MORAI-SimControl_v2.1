@@ -365,6 +365,7 @@ class ViewArea:
                 with dpg.plot_axis(dpg.mvYAxis, tag=f"view{i}_py"):
                     dpg.add_line_series([], [], tag=f"view{i}_s1")
                     dpg.add_line_series([], [], tag=f"view{i}_s2")
+                    dpg.add_line_series([], [], tag=f"view{i}_s3")
             dpg.add_input_text(tag=f"view{i}_list", multiline=True, readonly=True, width=-1, height=120,
                                show=False)
             with dpg.item_handler_registry(tag=f"view{i}_handlers"):
@@ -452,6 +453,7 @@ class ViewArea:
         dpg.set_value(view.tag("cnote"), "")
         dpg.set_value(view.tag("s1"), [[], []])
         dpg.set_value(view.tag("s2"), [[], []])
+        dpg.set_value(view.tag("s3"), [[], []])
         dpg.configure_item(view.tag("title"), label=f"{stream.name}")
         dpg.delete_item(view.tag("tbl"), children_only=True, slot=1)
         dpg.set_value(view.tag("rate"), "대기")
@@ -486,8 +488,8 @@ class ViewArea:
         if view is None:
             return
         view.ctype = ctype
-        dpg.set_value(view.tag("s1"), [[], []])
-        dpg.set_value(view.tag("s2"), [[], []])
+        for k in ("s1", "s2", "s3"):
+            dpg.set_value(view.tag(k), [[], []])
         self._apply_views()
         self._update_chart(view, interval_stats(list(view.arrivals), view.stream.hz))
 
@@ -509,9 +511,14 @@ class ViewArea:
                 dpg.set_value(view.tag("s1"), [xs, ys])
                 target = 1000.0 / view.stream.hz if view.stream.hz else 0.0
                 dpg.set_value(view.tag("s2"), [[-WINDOW_SEC, 0.0], [target, target]] if target else [[], []])
+                avg = float(np.mean(ys))
+                dpg.set_value(view.tag("s3"), [[-WINDOW_SEC, 0.0], [avg, avg]])
                 top = max(max(ys), target) * 1.2
                 dpg.set_axis_limits(view.tag("py"), 0.0, max(1.0, top))
-                dpg.set_value(view.tag("cnote"), "수신 간격 (ms) · 가로선 = 목표")
+                note = f"수신 간격 ms · 평균 {avg:.1f} ms ({1000.0 / avg:.1f} Hz, 초록)"
+                if target:
+                    note += f" · 목표 {target:.1f} ms (주황)"
+                dpg.set_value(view.tag("cnote"), note)
             dpg.set_axis_limits(view.tag("px"), -WINDOW_SEC, 0.0)
             return
         if view.ctype == CHART_POINTS and isinstance(view.receiver, sensor_views.LidarStream):
@@ -753,8 +760,11 @@ class ViewArea:
             dpg.configure_item(f"view{slot}_img", width=img_w, height=img_h, show=is_cam)
             view.box_aspect = img_w / img_h  # type: ignore[attr-defined]
             view.img_h = img_h  # type: ignore[attr-defined]
-            if isinstance(view.receiver, sensor_views.RadarStream):
-                view.receiver.aspect = img_w / img_h
+            if isinstance(view.receiver, (sensor_views.RadarStream, sensor_views.LidarStream)):
+                # Draw at the shown pixel size (capped by the texture) so text and points stay sharp
+                k = min(1.0, TEX_W / img_w, TEX_H / img_h)
+                view.receiver.size = (int(img_w * k), int(img_h * k))
+                view.receiver.redraw()
             dpg.configure_item(f"view{slot}_tbl", height=img_h, show=not is_cam)
             dpg.configure_item(f"view{slot}_crow", show=not view.chart_hidden)
             dpg.configure_item(f"view{slot}_cbtn", label="차트 보기" if view.chart_hidden else "차트 숨기기")

@@ -35,9 +35,56 @@ LIDAR_CANVAS_H = 600  # panels.lidar_panel canvas height
 _lidar_render_lock = threading.Lock()  # the LiDAR renderer draws into module buffers
 
 
+def _ground_polyline(img: np.ndarray, pts: np.ndarray, camera, color: tuple) -> None:
+    sx, sy, _d, keep = camera3d.project(pts, camera, img.shape[1], img.shape[0])
+    idx = np.flatnonzero(keep)
+    if idx.size < 2:
+        return
+    # Break the line where points were dropped (behind the camera or off screen)
+    breaks = np.flatnonzero(np.diff(idx) > 1) + 1
+    for xs, ys in zip(np.split(sx, breaks), np.split(sy, breaks)):
+        if len(xs) >= 2:
+            cv2.polylines(img, [np.stack([xs, ys], 1).astype(np.int32)], False, color, 1, cv2.LINE_AA)
+
+
+def render_3d(width: int, height: int, camera, range_m: float, xyz: Optional[np.ndarray],
+              colors: Optional[np.ndarray], dot: int = 1) -> np.ndarray:
+    """Ground grid, range rings and coloured points (BGR uint8, one per point) at any canvas size."""
+    img = np.zeros((height, width, 3), dtype=np.uint8)
+    half = 5
+    t = np.linspace(-range_m, range_m, 121, dtype=np.float32)
+    for i in range(-half, half + 1):
+        o = range_m * i / half
+        _ground_polyline(img, np.stack([t, np.full_like(t, o), np.zeros_like(t)], 1), camera, (45, 50, 60))
+        _ground_polyline(img, np.stack([np.full_like(t, o), t, np.zeros_like(t)], 1), camera, (45, 50, 60))
+    a = np.linspace(0, 2 * math.pi, 181, dtype=np.float32)
+    for r in (range_m / 4, range_m / 2, range_m * 3 / 4, range_m):
+        _ground_polyline(img, np.stack([r * np.cos(a), r * np.sin(a), np.zeros_like(a)], 1), camera, (70, 75, 90))
+    for axis, color in zip(np.eye(3, dtype=np.float32) * 2.0, ((80, 80, 230), (80, 220, 100), (255, 150, 90))):
+        _ground_polyline(img, np.stack([np.zeros(3, np.float32), axis * 0.5, axis]), camera, color)
+    if xyz is not None and len(xyz):
+        sx, sy, depth, keep = camera3d.project(xyz, camera, width, height)
+        if depth.size:
+            c = colors[keep]
+            order = np.argsort(depth)[::-1]  # far first, near drawn over
+            sx, sy, c = sx[order], sy[order], c[order]
+            img[sy, sx] = c
+            if dot > 1:
+                img[sy + 1, sx] = c
+                img[sy, sx + 1] = c
+                img[sy + 1, sx + 1] = c
+    return img
+
+
+def turbo(values: np.ndarray, low: float, high: float) -> np.ndarray:
+    gray = np.clip((values - low) * (255.0 / max(high - low, 1e-6)), 0, 255).astype(np.uint8)
+    return cv2.applyColorMap(gray.reshape(-1, 1), cv2.COLORMAP_TURBO).reshape(-1, 3)
+
+
 class LidarStream:
-    is_3d = True
     """Left drag orbits, right drag pans, the wheel zooms, a double click goes back home (view_area)."""
+    is_3d = True
+    size = (960, 600)  # canvas, set to the view area's pixel size by the view area
     RENDER_HZ = 30.0
     HOME = camera3d.OrbitCamera(distance=28.0, yaw_deg=180.0, pitch_deg=55.0)
 
@@ -62,7 +109,7 @@ class LidarStream:
         self._stop.set()
         self._rx.stop()
 
-    TOP = camera3d.OrbitCamera(distance=90.0, yaw_deg=180.0, pitch_deg=89.0)
+    TOP = camera3d.OrbitCamera(distance=95.0, yaw_deg=180.0, pitch_deg=89.0)
 
     def _on_packet(self, packet: dict) -> None:
         self.history.append((time.monotonic(), int(packet.get("point_count", 0)),
@@ -84,22 +131,23 @@ class LidarStream:
         self.redraw()
 
     def _render_loop(self) -> None:
-        from panels import lidar_panel
         while not self._stop.wait(1.0 / self.RENDER_HZ):
             with self._lock:
                 packet, self._latest = self._latest, None
             if packet is None:
                 continue
             self._shown = packet
-            with _lidar_render_lock:
-                pts = packet.get("points")
-                if pts is not None and len(pts):
-                    # Colour by distance from the sensor: on flat ground height colours everything the same
-                    pts = np.array(pts, dtype=np.float32, copy=True)
-                    pts[:, 3] = np.hypot(pts[:, 0], pts[:, 1])
-                rgba = lidar_panel.render_frame(pts, self.camera, self.range_m, "Intensity")
-                img = (rgba.reshape(lidar_panel._CANVAS_H, lidar_panel._CANVAS_W, 4)[:, :, :3] * 255).astype(np.uint8)
-            bgr = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+            pts = packet.get("points")
+            xyz = colors = None
+            if pts is not None and len(pts):
+                pts = np.asarray(pts, dtype=np.float32)
+                dist = np.hypot(pts[:, 0], pts[:, 1])
+                inside = dist <= self.range_m
+                xyz = pts[inside, :3]
+                # Colour by distance from the sensor: on flat ground height colours everything the same
+                colors = turbo(dist[inside], 0.0, self.range_m)
+            w, h = self.size
+            bgr = render_3d(w, h, self.camera, self.range_m, xyz, colors, dot=2 if h > 400 else 1)
             loss = float(packet.get("chunk_loss", 0.0)) * 100
             extra = f"점 {int(packet.get('point_count', 0)):,} · 손실 {loss:.1f}%"
             self._on_frame(bgr, extra)
@@ -120,14 +168,13 @@ def doppler_bgr(v: float) -> tuple:
 class RadarStream:
     """Top view (forward up, left on the left, range rings) or, for detections, a 3D view like LiDAR.
     Keeps the latest parsed view for the inspector list."""
-    H = 720
     HOME = camera3d.OrbitCamera(distance=60.0, yaw_deg=180.0, pitch_deg=35.0)
 
     def __init__(self, port: int, tmpl_path: str, detections: bool, on_frame: FrameFn) -> None:
         self._on_frame = on_frame
         self.detections = detections
         self.range_choice = "자동"
-        self.range_m = 100.0
+        self.range_m = 0.0  # set by the first packet
         self._smaller_since = 0.0
         self.mode = "위"            # "위" or "3D" (detections only)
         self.camera = self.HOME
@@ -140,7 +187,6 @@ class RadarStream:
         self._last = 0.0
         self._draw_lock = threading.Lock()
 
-    aspect = 1.6  # width / height of the view area, set by the view area
 
     @property
     def is_3d(self) -> bool:
@@ -177,7 +223,9 @@ class RadarStream:
         if self.range_choice != "자동":
             self.range_m = float(self.range_choice.split()[0])
             return
-        far = max([abs(p[0]) for p in pts] + [abs(p[1]) for p in pts] + [0.0])
+        # 95 % of the points decide, so a few far returns do not squeeze the rest into a corner
+        dist = sorted(max(abs(p[0]), abs(p[1])) for p in pts)
+        far = dist[min(len(dist) - 1, int(len(dist) * 0.95))] if dist else 0.0
         need = next((r for r in RANGE_STEPS if r >= far * 1.05), RANGE_STEPS[-1])
         now = time.monotonic()
         if need >= self.range_m:
@@ -208,9 +256,15 @@ class RadarStream:
         n = len(pts)
         self._on_frame(img, f"{'검출' if self.detections else '객체'} {n} · 범위 {self.range_m:.0f} m")
 
+    size = (720, 450)  # canvas, set to the view area's pixel size by the view area
+
     @property
-    def W(self) -> int:  # noqa: N802 - canvas follows the view area aspect
-        return int(self.H * max(0.5, min(4.0, self.aspect)))
+    def W(self) -> int:  # noqa: N802
+        return max(160, int(self.size[0]))
+
+    @property
+    def H(self) -> int:  # noqa: N802
+        return max(120, int(self.size[1]))
 
     def _to_px(self, forward: float, left: float) -> tuple:
         scale = (self.H * 0.9) / self.range_m
@@ -221,43 +275,61 @@ class RadarStream:
         origin = self._to_px(0.0, 0.0)
         scale = (self.H * 0.9) / self.range_m
         step = self.range_m / 4
+        font = 0.35 + 0.15 * min(2.0, self.H / 400)
         r = step
         while r <= self.range_m + 1e-6:
             cv2.circle(img, origin, int(r * scale), (55, 60, 70), 1, cv2.LINE_AA)
             cv2.putText(img, f"{r:.0f} m", (origin[0] + 4, origin[1] - int(r * scale) + 14),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.4, (110, 115, 125), 1, cv2.LINE_AA)
+                        cv2.FONT_HERSHEY_SIMPLEX, font, (110, 115, 125), 1, cv2.LINE_AA)
             r += step
         cv2.line(img, (origin[0], 0), (origin[0], self.H), (45, 50, 60), 1)
         cv2.drawMarker(img, origin, (230, 230, 230), cv2.MARKER_TRIANGLE_UP, 14, 2)
         return img
 
+    def _clamped(self, forward: float, left: float) -> tuple:
+        """Pixel of a point, and whether it lies outside the drawn range (then pinned to the edge)."""
+        x, y = self._to_px(forward, left)
+        m = 6
+        inside = m <= x < self.W - m and m <= y < self.H - m
+        return (min(max(x, m), self.W - m - 1), min(max(y, m), self.H - m - 1)), not inside
+
     def _draw_top(self, view: dict, pts: List[tuple]) -> np.ndarray:
         img = self._background()
+        k = max(1.0, self.H / 360)
+        font = 0.35 + 0.15 * min(2.0, self.H / 400)
         if self.detections:
+            r = max(2, int(2 * k))
             for f, l, _h, v in pts:
-                cv2.circle(img, self._to_px(f, l), 3, doppler_bgr(v), -1, cv2.LINE_AA)
+                p, out = self._clamped(f, l)
+                if out:
+                    cv2.drawMarker(img, p, doppler_bgr(v), cv2.MARKER_TRIANGLE_UP, r * 4, 1)
+                else:
+                    cv2.circle(img, p, r, doppler_bgr(v), -1, cv2.LINE_AA)
         else:
             palette = [(80, 220, 245), (90, 200, 120), (240, 160, 80), (200, 120, 240), (120, 160, 255)]
             for o in view["objects"]:
                 h = o["classification_color_hash_rgba"]
                 color = ((h >> 8) & 255, (h >> 16) & 255, (h >> 24) & 255) if h else \
                     palette[o.get("semantic_class_id", 0) % len(palette)]
-                p = self._to_px(o["center_x_meters"], o["center_y_meters"])
-                cv2.rectangle(img, (p[0] - 5, p[1] - 8), (p[0] + 5, p[1] + 8), color, 2)
-                cv2.putText(img, str(o["object_id"]), (p[0] + 8, p[1] + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.4,
-                            (220, 220, 220), 1, cv2.LINE_AA)
+                p, _out = self._clamped(o["center_x_meters"], o["center_y_meters"])
+                bw, bh = int(5 * k), int(8 * k)
+                cv2.rectangle(img, (p[0] - bw, p[1] - bh), (p[0] + bw, p[1] + bh), color, 2)
+                cv2.putText(img, f"{o['object_id'][:4]} c{o.get('semantic_class_id', 0)}",
+                            (p[0] + bw + 4, p[1] + 4), cv2.FONT_HERSHEY_SIMPLEX, font, (225, 225, 225), 1,
+                            cv2.LINE_AA)
         return img
 
     def _draw_3d(self, pts: List[tuple]) -> np.ndarray:
-        from panels import lidar_panel
-        img = lidar_panel.build_background(self.camera, self.range_m)
+        img = render_3d(self.W, self.H, self.camera, self.range_m, None, None)
+        pts = [p for p in pts if max(abs(p[0]), abs(p[1])) <= self.range_m]  # beyond the grid they float
         if pts:
             xyz = np.array([(f, l, h) for f, l, h, _v in pts], dtype=np.float32)
             dop = np.array([0.0 if v is None else v for *_r, v in pts], dtype=np.float32)
-            sx, sy, depth, keep = camera3d.project(xyz, self.camera, img.shape[1], img.shape[0])
+            sx, sy, depth, keep = camera3d.project(xyz, self.camera, self.W, self.H)
+            r = max(2, int(2 * self.H / 360))
             for x, y, v in zip(sx, sy, dop[keep]):
                 color = doppler_bgr(float(v)) if self.detections else (80, 220, 245)
-                cv2.circle(img, (int(x), int(y)), 3 if self.detections else 6, color, -1, cv2.LINE_AA)
+                cv2.circle(img, (int(x), int(y)), r if self.detections else r * 2, color, -1, cv2.LINE_AA)
         return img
 
     def list_text(self, limit: int = 200) -> str:
