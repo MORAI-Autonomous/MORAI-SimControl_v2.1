@@ -27,6 +27,7 @@ from simcontrol_app.examples_area import ExamplesArea
 from simcontrol_app.replay_area import ReplayArea
 from simcontrol_app.sim_settings import SimSettingsWindow
 from simcontrol_app.recorder import Recorder
+from simcontrol_app import stepper as stepper_mod
 from simcontrol_app.widgets import add_switch
 
 TITLE = "MORAI SimControl"
@@ -273,6 +274,8 @@ class SimControlApp:
         self.examples_area = ExamplesArea(self.link.call, lambda: self.link.connected)
         self.replay_area = ReplayArea(self.link.call, lambda: self.link.connected)
         self.sim_settings = SimSettingsWindow(self.link.call, lambda: self.link.connected)
+        self.stepper = stepper_mod.Stepper(lambda: (dpg.get_value("in_host").strip(), int(dpg.get_value("in_port"))))
+        stepper_mod.STEPPER = self.stepper
         self.recorder = Recorder(self.link.call, lambda: self.link.connected, self._to_replay_tracks)
         self.summary: Dict[str, Any] = {}
         self.status: Dict[str, Any] = {}
@@ -458,6 +461,10 @@ class SimControlApp:
                     with dpg.group(horizontal=True):
                         dpg.add_text("", tag="tb_scenario")
                         dpg.add_text("", tag="tb_time", color=C_MUTED)
+                        dpg.add_button(tag="tb_step", label="", show=False, callback=self._toggle_stepper)
+                        with dpg.tooltip("tb_step"):
+                            dpg.add_text("client stepping 에서 누가 StepSimulation 을 보내나.\n"
+                                         "SimControl: 이 앱이 FPS x RTF 속도로 진행 · 외부: 다른 클라이언트가 진행")
                         dpg.add_text("|", color=C_FAINT)
                         dpg.add_text("", tag="tb_conn", color=C_MUTED)
                 with dpg.child_window(tag="tb_ctrl", width=TB_CTRL_W, height=40, border=False, no_scrollbar=True):
@@ -589,6 +596,7 @@ class SimControlApp:
         self.examples_area.shutdown()
         self.replay_area.shutdown()
         self.recorder.stop()
+        self.stepper.shutdown()
         self.link.close()
         self.summary, self.status = {}, {}
         dpg.configure_item("btn_connect", label="연결")
@@ -702,6 +710,8 @@ class SimControlApp:
         self.examples_area.on_status(status)
         self.replay_area.on_status(status)
         dpg.set_value("tb_time", self._time_text(tm))
+        self.stepper.on_status(status, tm)
+        self._show_stepper()
 
     @staticmethod
     def _time_text(tm: Dict[str, Any]) -> str:
@@ -734,6 +744,18 @@ class SimControlApp:
             self.link.call("ControlScenario", action=action)
         _run_async(run, lambda _r: log_store.info("재생", action.replace("SCENARIO_ACTION_", "")),
                    lambda e: log_store.error("재생", f"{action} 실패: {e}"))
+
+    def _toggle_stepper(self) -> None:
+        self.stepper.set_enabled(not self.stepper.enabled)
+        self._show_stepper()
+
+    def _show_stepper(self) -> None:
+        st = self.stepper
+        dpg.configure_item("tb_step", show=st.client_stepping)
+        label = "스텝: SimControl" if st.enabled else "스텝: 외부"
+        if dpg.get_item_label("tb_step") != label:
+            dpg.configure_item("tb_step", label=label)
+            dpg.bind_item_theme("tb_step", "th_play_icon" if st.enabled else 0)
 
     def _tick_rec_button(self) -> None:
         rec = self.recorder.recording
@@ -851,6 +873,7 @@ class SimControlApp:
         self.examples_area.shutdown()
         self.replay_area.shutdown()
         self.recorder.stop()
+        self.stepper.shutdown()
         self.link.close()
         dpg.destroy_context()
 

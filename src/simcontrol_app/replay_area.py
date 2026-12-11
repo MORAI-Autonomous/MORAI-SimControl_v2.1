@@ -16,7 +16,8 @@ from typing import Any, Callable, Dict, List, Optional
 import dearpygui.dearpygui as dpg
 
 from simcontrol_app import log_store
-from simcontrol_app.sim_checks import refuse_if_client_stepping
+from simcontrol_app import stepper
+from simcontrol_app.sim_checks import prepare_run
 from simcontrol_app.widgets import browse_file
 from utils import ui_queue
 
@@ -96,6 +97,7 @@ class Player:
         self.index = 0
         self.state = "재생 중"
         self.error = ""
+        self.on_end: Optional[Callable[[], None]] = None
         self._thread = threading.Thread(target=self._run, daemon=True, name=f"replay-{name}")
 
     def start(self) -> None:
@@ -132,6 +134,8 @@ class Player:
                 elif "WRONG_MODE" in text and "StepSimulation" in text:
                     text += " · 스텝 동기는 시간 모드 FIXED + client stepping 에서만 됩니다 (상단 [설정], 정지 후 변경)"
                 self.error, self.state = text, "오류"
+        if self.on_end is not None:
+            self.on_end()
         ui_queue.post(lambda: log_store.info("재현", f"{self.name} {self.state} ({self.index}/{self.total})")
                       if not self.error else log_store.error("재현", f"{self.name} 실패: {self.error}"))
 
@@ -389,17 +393,18 @@ class ReplayArea:
             log_store.warn("재현", "시뮬레이터에 연결되어 있지 않습니다")
             return
         stepped_fp = self.tab == "fp" and dpg.get_value("rp_fp_mode") != "시간 열대로"
-        if not stepped_fp and refuse_if_client_stepping(
-                self._call, "재현", "궤적 재생" if self.tab == "tp" else "제어값 재생 (시간 열대로)"):
-            dpg.set_value("rp_error", "client stepping 중에는 이 재생을 할 수 없습니다 · 상단 [설정] 에서 끄세요"
-                          + (" (제어값 재생은 '한 스텝에 한 행' 으로 가능)" if self.tab == "fp" else ""))
-            return
+        if not stepped_fp:
+            prepare_run(self._call, "궤적 재생" if self.tab == "tp" else "제어값 재생")
         try:
             self.player = self._make_fp() if self.tab == "fp" else self._make_tp()
         except Exception as exc:
             log_store.error("재현", f"CSV 를 읽지 못했습니다: {exc}")
             return
         if self.player is not None:
+            if stepped_fp and stepper.STEPPER is not None:
+                # This replay sends the steps itself: hold SimControl's own stepping meanwhile
+                stepper.STEPPER.hold()
+                self.player.on_end = stepper.STEPPER.release
             self.player.start()
 
     def _make_fp(self) -> Optional[Player]:

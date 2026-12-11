@@ -9,7 +9,7 @@ import dearpygui.dearpygui as dpg
 
 from simcontrol_app import log_store
 from simcontrol_app.chaser_tab import ChaserTab
-from simcontrol_app.sim_checks import refuse_if_client_stepping
+from simcontrol_app.sim_checks import prepare_run
 from simcontrol_app.path_follow import PathFollower, load_csv
 from utils import ui_queue
 
@@ -171,8 +171,7 @@ class ExamplesArea:
         if not self._is_connected():
             log_store.warn("예제", "시뮬레이터에 연결되어 있지 않습니다")
             return
-        if refuse_if_client_stepping(self._call, "예제", "Path Follow"):
-            return
+        prepare_run(self._call, "Path Follow")
         ids = [i for i in self._selected() if not (i in self.followers and self.followers[i].running)]
         if not ids:
             log_store.warn("예제", "시작할 차량을 고르세요 (이미 달리는 차량은 그대로 둡니다)")

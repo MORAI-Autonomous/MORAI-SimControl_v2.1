@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import dearpygui.dearpygui as dpg
 
 from simcontrol_app import log_store
+from simcontrol_app.sim_checks import prepare_run
 from utils import ui_queue
 
 C_TEXT = (231, 232, 238)
@@ -126,6 +127,7 @@ class Recorder:
             log_store.warn("기록", "기록할 대상을 고르세요 (상단 [●] 창)")
             self.open()
             return
+        prepare_run(self._call, "기록")
         period = 1.0 / int(dpg.get_value("rec_hz"))
         stamp = time.strftime("%Y%m%d_%H%M%S")
         self._rows = {eid: [] for eid in ids}
