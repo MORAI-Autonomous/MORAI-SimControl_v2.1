@@ -35,6 +35,8 @@ INSPECT_BELOW_H = 260  # below this width the inspector goes under the views
 INFO_ROWS = ["템플릿", "해상도", "수신 주기", "목표 주기", "포트", "받은 프레임", "마지막 수신", "비고"]
 INTERVAL_ROWS = ["평균", "최소 / 최대", "지터", "목표 이탈"]
 TEX_W, TEX_H = 960, 540
+LETTERBOX_RGBA = (37 / 255, 38 / 255, 46 / 255, 1.0)
+FRAME_RGBA = (90 / 255, 92 / 255, 104 / 255, 1.0)
 DRAW_INTERVAL = 1.0 / 30.0
 MSG_DRAW_INTERVAL = 0.1
 NAME_COL_SHARE = 0.5
@@ -540,8 +542,11 @@ class ViewArea:
         scale = min(cw / max(1, w), ch / max(1, h))
         fw, fh = max(1, int(w * scale)), max(1, int(h * scale))
         ox, oy = (cw - fw) // 2, (ch - fh) // 2
-        canvas = np.zeros((TEX_H, TEX_W, 4), dtype=np.float32)
-        canvas[:, :, 3] = 1.0
+        # Letterbox in the panel colour with a thin frame, so a black image (LiDAR) shows its edges
+        canvas = np.empty((TEX_H, TEX_W, 4), dtype=np.float32)
+        canvas[:, :] = LETTERBOX_RGBA
+        if fw < cw or fh < ch:
+            canvas[max(0, oy - 1):oy + fh + 1, max(0, ox - 1):ox + fw + 1] = FRAME_RGBA
         interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
         canvas[oy:oy + fh, ox:ox + fw, :] = cv2.cvtColor(cv2.resize(frame, (fw, fh), interpolation=interp),
                                                          cv2.COLOR_BGR2RGBA).astype(np.float32) / 255.0
