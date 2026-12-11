@@ -4,12 +4,14 @@ from __future__ import annotations
 
 Pick a model from GetObjectCatalog, find a place with FindPlacement (where the simulator camera
 looks, or ahead of a vehicle) and create it with CreateEntity. Several objects are lined up one
-behind the other along the lane. Objects made while playing exist for this run only; in the
-editing mode they become part of the scenario when the suite is saved.
+behind the other along the lane. Objects made while playing exist for this run only (runtime
+objects); in the editing mode they become part of the scenario when the suite is saved.
+
+The list below is the simulator's own (ListEntities), read again after every change and whenever the
+run or the mode changes, so it shows what is really there.
 """
 
 import threading
-from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
 import dearpygui.dearpygui as dpg
@@ -25,16 +27,11 @@ C_PASS = (80, 200, 120)
 
 TYPES = [("ENTITY_TYPE_VEHICLE", "차량"), ("ENTITY_TYPE_PEDESTRIAN", "보행자"),
          ("ENTITY_TYPE_OBSTACLE", "장애물"), ("ENTITY_TYPE_ANIMAL", "동물")]
+TYPE_LABELS = dict(TYPES + [("ENTITY_TYPE_SENSOR", "센서"), ("ENTITY_TYPE_AERIAL_VEHICLE", "드론"),
+                             ("ENTITY_TYPE_ROBOT", "로봇")])
 CONTROL_SOURCES = ["INTERNAL_AI", "EXTERNAL_AD", "MANUAL", "NONE"]
 PLACE_MODES = [("view", "카메라가 보는 곳"), ("ahead", "차량 앞")]
 LEFT_W = 360
-
-
-@dataclass
-class Placed:
-    entity_id: str
-    model: str
-    temporary: bool
 
 
 class PlaceTab:
@@ -43,7 +40,8 @@ class PlaceTab:
         self._is_connected = is_connected
         self.catalog: List[Dict[str, Any]] = []
         self.vehicles: List[str] = []
-        self.placed: List[Placed] = []
+        self.entities: List[Dict[str, Any]] = []  # ListEntities, sensors left out
+        self._last_status: Optional[tuple] = None
         self.place_mode = "view"
         self._busy = False
 
@@ -103,17 +101,23 @@ class PlaceTab:
                         dpg.add_text("", tag="pt_status", color=C_MUTED)
                 with dpg.child_window(tag="pt_list_card", height=-1, border=True):
                     with dpg.group(horizontal=True):
-                        dpg.add_text("이 앱에서 만든 객체", color=C_TEXT)
-                        dpg.add_button(label="모두 지우기", callback=self._delete_all)
-                    dpg.add_text("재생 중에 만든 것은 이번 실행에만 있습니다. 편집 모드에서 만든 것은 Suite 를 "
-                                 "저장하면 시나리오에 남습니다.", color=C_FAINT, wrap=700)
+                        dpg.add_text("지금 시나리오의 객체", color=C_TEXT)
+                        dpg.add_text("", tag="pt_list_count", color=C_FAINT)
+                        dpg.add_button(label="새로 고침", callback=self.reload_entities)
+                        dpg.add_button(label="런타임 객체 모두 지우기", callback=self._delete_runtime)
+                    dpg.add_text("런타임: 재생 중에 추가된 객체로, 정지하거나 모드를 바꾸면 사라집니다. "
+                                 "시나리오: 편집 모드에서 놓은 객체로, Suite 를 저장하면 남습니다.",
+                                 color=C_FAINT, wrap=700)
                     dpg.add_group(tag="pt_list")
         self._set_place_mode("view")
 
     def show(self, visible: bool) -> None:
         dpg.configure_item("pt_body", show=visible)
-        if visible and self._is_connected() and not self.catalog:
-            self.refresh()
+        if visible and self._is_connected():
+            if not self.catalog:
+                self.refresh()
+            else:
+                self.reload_entities()
 
     def set_size(self, width: int, height: int) -> None:
         dpg.configure_item("pt_left", height=height - 50)
@@ -130,23 +134,39 @@ class PlaceTab:
         def worker() -> None:
             try:
                 cat = self._call("GetObjectCatalog").get("objects", [])
-                ents = self._call("ListEntities").get("entities", [])
             except Exception as exc:
                 ui_queue.post(lambda e=exc: dpg.set_value("pt_cat_note", f"실패: {e}"))
                 return
-            vehicles = [e.get("entity_id", "") for e in ents
-                        if e.get("entity_id") and e.get("entity_id") not in {p.entity_id for p in self.placed}]
-            ui_queue.post(lambda: self._apply_catalog(cat, vehicles))
+            ui_queue.post(lambda: self._apply_catalog(cat))
+        threading.Thread(target=worker, daemon=True).start()
+        self.reload_entities()
+
+    def _apply_catalog(self, catalog: List[Dict[str, Any]]) -> None:
+        self.catalog = catalog
+        dpg.set_value("pt_cat_note", f"모델 {len(catalog)}개")
+        self._fill_models()
+
+    def reload_entities(self, *_: Any) -> None:
+        if not self._is_connected():
+            return
+
+        def worker() -> None:
+            try:
+                ents = self._call("ListEntities").get("entities", [])
+            except Exception as exc:
+                ui_queue.post(lambda e=exc: dpg.set_value("pt_list_count", f"목록을 받지 못했습니다: {e}"))
+                return
+            ui_queue.post(lambda: self._apply_entities(ents))
         threading.Thread(target=worker, daemon=True).start()
 
-    def _apply_catalog(self, catalog: List[Dict[str, Any]], entities: List[str]) -> None:
-        self.catalog = catalog
-        self.vehicles = entities
-        dpg.set_value("pt_cat_note", f"모델 {len(catalog)}개")
-        dpg.configure_item("pt_ref", items=entities)
-        if entities and not dpg.get_value("pt_ref"):
-            dpg.set_value("pt_ref", entities[0])
-        self._fill_models()
+    def _apply_entities(self, ents: List[Dict[str, Any]]) -> None:
+        # Sensors ride on their vehicle: left out of the list and of the reference vehicles
+        self.entities = [e for e in ents if e.get("entity_id") and e.get("type") != "ENTITY_TYPE_SENSOR"]
+        self.vehicles = [e["entity_id"] for e in self.entities if e.get("type") == "ENTITY_TYPE_VEHICLE"]
+        dpg.configure_item("pt_ref", items=self.vehicles)
+        if self.vehicles and dpg.get_value("pt_ref") not in self.vehicles:
+            dpg.set_value("pt_ref", self.vehicles[0])
+        self._draw_list()
 
     def _type_key(self) -> str:
         label = dpg.get_value("pt_type")
@@ -196,17 +216,15 @@ class PlaceTab:
         prefix = (dpg.get_value("pt_prefix") or "simctl_obj").strip()
         cs = dpg.get_value("pt_cs")
         first = self._first_query()
-        taken = set(self.vehicles) | {p.entity_id for p in self.placed}
+        taken = {e["entity_id"] for e in self.entities}
         self._busy = True
         dpg.set_value("pt_status", "배치 중…")
         dpg.configure_item("pt_status", color=C_MUTED)
 
         def worker() -> None:
-            made: List[Placed] = []
+            made: List[str] = []
             error = ""
             try:
-                mode = self._call("GetScenarioStatus").get("mode", "")
-                temporary = mode != "SCENARIO_MODE_EDIT"
                 prev = ""
                 for i in range(count):
                     query = first if i == 0 else {"relative": {"entity_id": prev, "ahead_m": -gap, "lane_offset": 0}}
@@ -221,18 +239,17 @@ class PlaceTab:
                     if tkey == "ENTITY_TYPE_VEHICLE":
                         req["vehicle_config"] = {"control_source": f"VEHICLE_CONTROL_SOURCE_{cs}"}
                     self._call("CreateEntity", **req)
-                    made.append(Placed(eid, model, temporary))
+                    made.append(eid)
                     prev = eid
             except Exception as exc:
                 error = str(exc)
             ui_queue.post(lambda: self._placed_done(made, error, count))
         threading.Thread(target=worker, daemon=True).start()
 
-    def _placed_done(self, made: List[Placed], error: str, wanted: int) -> None:
+    def _placed_done(self, made: List[str], error: str, wanted: int) -> None:
         self._busy = False
-        self.placed.extend(made)
-        for p in made:
-            log_store.info("보내기", f"배치 {p.entity_id} ({p.model}){' · 임시' if p.temporary else ''}")
+        for eid in made:
+            log_store.info("보내기", f"배치 {eid}")
         if error:
             hint = ""
             if "WRONG_MODE" in error and "while playing" in error:
@@ -245,44 +262,46 @@ class PlaceTab:
         else:
             dpg.set_value("pt_status", f"{len(made)}개 배치")
             dpg.configure_item("pt_status", color=C_PASS)
-        self._draw_list()
+        self.reload_entities()
 
     def on_status(self, status: Dict[str, Any]) -> None:
-        """Temporary objects go with the run: drop them from the list when the run stops or the mode changes."""
+        """Read the list again when the run, the mode or the scenario changes (runtime objects come and go)."""
         key = (status.get("mode", ""), status.get("state", ""), status.get("scenario_name", ""))
-        prev, self._last_status = getattr(self, "_last_status", None), key
+        prev, self._last_status = self._last_status, key
         if prev is None or prev == key:
             return
-        running = ("SCENARIO_STATE_PLAYING", "SCENARIO_STATE_PAUSED")
-        ended = prev[0] != key[0] or prev[2] != key[2] or (prev[1] in running and key[1] not in running)
-        gone = [p for p in self.placed if p.temporary] if ended else []
-        if gone:
-            self.placed = [p for p in self.placed if not p.temporary]
-            log_store.info("보내기", f"실행이 끝나 임시 객체 {len(gone)}개가 사라졌습니다")
-            self._draw_list()
+        self.reload_entities()
+        # The scene is rebuilt after a stop or a mode change; read once more when it has settled
+        threading.Timer(1.5, lambda: ui_queue.post(self.reload_entities)).start()
 
     # ---- list -------------------------------------------------------------------
 
     def _draw_list(self) -> None:
         dpg.delete_item("pt_list", children_only=True)
-        if not self.placed:
-            dpg.add_text("아직 없습니다", parent="pt_list", color=C_FAINT)
+        runtime = sum(1 for e in self.entities if not e.get("persistent"))
+        dpg.set_value("pt_list_count", f"{len(self.entities)}개 · 런타임 {runtime}개")
+        if not self.entities:
+            dpg.add_text("객체가 없습니다", parent="pt_list", color=C_FAINT)
             return
         with dpg.table(parent="pt_list", header_row=True, row_background=True,
                        policy=dpg.mvTable_SizingStretchProp):
-            dpg.add_table_column(label="ID", init_width_or_weight=1.0)
+            dpg.add_table_column(label="이름", init_width_or_weight=1.0)
+            dpg.add_table_column(label="종류", init_width_or_weight=0.5)
             dpg.add_table_column(label="모델", init_width_or_weight=1.2)
-            dpg.add_table_column(label="", init_width_or_weight=0.8)
-            dpg.add_table_column(label="", init_width_or_weight=0.5)
-            for p in self.placed:
+            dpg.add_table_column(label="구분", init_width_or_weight=0.5)
+            dpg.add_table_column(label="", init_width_or_weight=0.4)
+            for e in self.entities:
+                persistent = bool(e.get("persistent"))
                 with dpg.table_row():
-                    dpg.add_text(p.entity_id)
-                    dpg.add_text(p.model, color=C_MUTED)
-                    dpg.add_text("임시 (이번 실행)" if p.temporary else "시나리오", color=C_FAINT)
-                    dpg.add_button(label="지우기", callback=lambda s, a, u: self._delete([u]), user_data=p.entity_id)
+                    dpg.add_text(e["entity_id"])
+                    dpg.add_text(TYPE_LABELS.get(e.get("type", ""), "-"), color=C_MUTED)
+                    dpg.add_text(e.get("model_name", ""), color=C_MUTED)
+                    dpg.add_text("시나리오" if persistent else "런타임", color=C_FAINT if persistent else C_WARN)
+                    dpg.add_button(label="지우기", callback=lambda s, a, u: self._delete([u]),
+                                   user_data=e["entity_id"])
 
-    def _delete_all(self) -> None:
-        self._delete([p.entity_id for p in self.placed])
+    def _delete_runtime(self) -> None:
+        self._delete([e["entity_id"] for e in self.entities if not e.get("persistent")])
 
     def _delete(self, ids: List[str]) -> None:
         if not ids:
@@ -303,9 +322,8 @@ class PlaceTab:
         threading.Thread(target=worker, daemon=True).start()
 
     def _deleted(self, gone: List[str], error: str) -> None:
-        self.placed = [p for p in self.placed if p.entity_id not in gone]
         for eid in gone:
             log_store.info("보내기", f"지움 {eid}")
         if error:
             log_store.error("보내기", f"지우기 실패: {error}")
-        self._draw_list()
+        self.reload_entities()
