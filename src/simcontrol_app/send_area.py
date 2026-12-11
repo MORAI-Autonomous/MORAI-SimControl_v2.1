@@ -18,6 +18,7 @@ import dearpygui.dearpygui as dpg
 from receivers.template_parser import TemplateParser
 from simcontrol_app import log_store
 from simcontrol_app.message_receiver import MessageReceiver
+from simcontrol_app.sim_checks import prepare_run
 from simcontrol_app.widgets import add_switch, set_switch
 from simcontrol_app.place_tab import PlaceTab
 from transport.commands import build_udp_payload
@@ -393,6 +394,7 @@ class SendArea:
             self._start_sending()
 
     def _start_sending(self) -> None:
+        prepare_run(self._call, "차량 제어 주기 송신")
         hz = max(1, int(dpg.get_value("sa_hz")))
         self.sent = 0
         self._sending.set()

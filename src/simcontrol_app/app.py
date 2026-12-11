@@ -461,10 +461,11 @@ class SimControlApp:
                     with dpg.group(horizontal=True):
                         dpg.add_text("", tag="tb_scenario")
                         dpg.add_text("", tag="tb_time", color=C_MUTED)
-                        dpg.add_button(tag="tb_step", label="", show=False, callback=self._toggle_stepper)
+                        dpg.add_text("", tag="tb_step", show=False)
                         with dpg.tooltip("tb_step"):
-                            dpg.add_text("client stepping 에서 누가 StepSimulation 을 보내나.\n"
-                                         "SimControl: 이 앱이 FPS x RTF 속도로 진행 · 외부: 다른 클라이언트가 진행")
+                            dpg.add_text("client stepping 실행입니다.\n"
+                                         "SimControl 기능(Path Follow · Chaser · 재생 · 기록 · 주기 송신)을 시작하면\n"
+                                         "이 앱이 FPS x RTF 속도로 StepSimulation 을 보냅니다.")
                         dpg.add_text("|", color=C_FAINT)
                         dpg.add_text("", tag="tb_conn", color=C_MUTED)
                 with dpg.child_window(tag="tb_ctrl", width=TB_CTRL_W, height=40, border=False, no_scrollbar=True):
@@ -745,17 +746,13 @@ class SimControlApp:
         _run_async(run, lambda _r: log_store.info("재생", action.replace("SCENARIO_ACTION_", "")),
                    lambda e: log_store.error("재생", f"{action} 실패: {e}"))
 
-    def _toggle_stepper(self) -> None:
-        self.stepper.set_enabled(not self.stepper.enabled)
-        self._show_stepper()
-
     def _show_stepper(self) -> None:
         st = self.stepper
         dpg.configure_item("tb_step", show=st.client_stepping)
-        label = "스텝: SimControl" if st.enabled else "스텝: 외부"
-        if dpg.get_item_label("tb_step") != label:
-            dpg.configure_item("tb_step", label=label)
-            dpg.bind_item_theme("tb_step", "th_play_icon" if st.enabled else 0)
+        label = "· 스텝 SimControl" if st.enabled else "· 스텝 대기"
+        if dpg.get_value("tb_step") != label:
+            dpg.set_value("tb_step", label)
+            dpg.configure_item("tb_step", color=C_PASS if st.enabled else C_MUTED)
 
     def _tick_rec_button(self) -> None:
         rec = self.recorder.recording
