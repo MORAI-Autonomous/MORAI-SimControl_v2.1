@@ -726,7 +726,11 @@ class SimControlApp:
             text = "Variable"
         else:
             return ""
-        rtf = st.get("measured_rtf")
+        # Measured FPS next to the mode: sensors are made once per rendered frame, so a stream below its
+        # target rate while FPS is low is the simulator's pace, not the receiver
+        fps, rtf = st.get("measured_fps"), st.get("measured_rtf")
+        if fps:
+            text += f" · {float(fps):.0f} FPS"
         return text + (f" · RTF {float(rtf):.2f}" if rtf is not None else "")
 
     def _on_lost(self, exc: Exception) -> None:

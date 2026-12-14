@@ -39,7 +39,7 @@ MESSAGE = "message"     # any other template: shown as a field table
 UNKNOWN = "unknown"     # no template file here
 
 CAMERA = (RGB, RGB_RAW, H264, RGB_BBOX, DEPTH, SEMANTIC, INSTANCE, BBOX_2D, BBOX_3D)
-LABELS = {RGB: "카메라 RGB (JPEG)", RGB_RAW: "카메라 RGB Raw", H264: "카메라 H.264", RGB_BBOX: "카메라 RGB+BBox", DEPTH: "카메라 Depth",
+LABELS = {RGB: "카메라 Compressed", RGB_RAW: "카메라 RGB Raw", H264: "카메라 H.264", RGB_BBOX: "카메라 RGB+BBox", DEPTH: "카메라 Depth",
           SEMANTIC: "카메라 Semantic", INSTANCE: "카메라 Instance", BBOX_2D: "카메라 BBox 2D",
           BBOX_3D: "카메라 BBox 3D", LIDAR: "LiDAR", RADAR_OBJECTS: "레이더 객체", RADAR_DETECTIONS: "레이더 검출",
           MESSAGE: "메시지", UNKNOWN: "템플릿 없음"}
