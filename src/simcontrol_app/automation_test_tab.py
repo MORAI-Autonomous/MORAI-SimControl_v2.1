@@ -43,6 +43,7 @@ OUTCOME_RE = re.compile(r"(?:^|\s)(PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)(?:\s
 C_ACCENT = (95, 155, 255)
 ROW_RUN = (40, 60, 100)
 ROW_HOVER = (50, 56, 72)
+FAIL_LOG_H = 300
 
 
 @dataclass
@@ -501,7 +502,7 @@ class AutomationTestTab:
                 dpg.bind_item_theme(item, self._fail_theme())
                 if is_open:
                     lines = self._outputs.get(tid, ["(출력 없음)"])
-                    self._fail_log_h = min(420, max(80, len(lines) * 17 + 16))
+                    self._fail_log_h = FAIL_LOG_H  # same size for every failure; longer logs scroll
                     dpg.add_input_text(parent=box, default_value="\n".join(lines), multiline=True, readonly=True,
                                        width=-1, height=self._fail_log_h)
             dpg.add_spacer(parent=box, height=4)
