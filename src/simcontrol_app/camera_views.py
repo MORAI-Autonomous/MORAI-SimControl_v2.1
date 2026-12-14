@@ -113,7 +113,21 @@ def packed_bgr(value: int) -> tuple:
     """class_id / instance_id carry the simulator's 0x00RRGGBB colour; a black one is drawn grey."""
     v = int(value) & 0xFFFFFF
     b, g, r = v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF
-    return (b, g, r) if v else (160, 160, 160)
+    if not v:
+        return (160, 160, 160)
+    # Class colours are often dark (0xD00000); lift the brightest channel to 255 so boxes show on any background
+    k = 255.0 / max(b, g, r)
+    return (int(b * k), int(g * k), int(r * k))
+
+
+def _label(canvas: np.ndarray, text: str, x: int, y: int, colour: tuple) -> None:
+    """Box number on a dark plate just above (x, y)."""
+    scale = max(0.4, canvas.shape[0] / 900)
+    (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
+    y = max(th + 4, y - 4)
+    x = min(max(0, x), canvas.shape[1] - tw - 4)
+    cv2.rectangle(canvas, (x, y - th - 4), (x + tw + 4, y + 2), (20, 20, 20), -1)
+    cv2.putText(canvas, text, (x + 2, y - 1), cv2.FONT_HERSHEY_SIMPLEX, scale, colour, 1, cv2.LINE_AA)
 
 
 class BBoxStream:
@@ -197,14 +211,16 @@ class BBoxStream:
     def draw(self, canvas: np.ndarray, rows: list, cam: dict) -> int:
         """Draw the boxes on canvas (BGR, camera resolution); returns how many were drawn."""
         drawn = 0
-        for r in rows:
+        thick = max(2, canvas.shape[0] // 300)
+        for i, r in enumerate(rows):
             colour = packed_bgr(r.get("class_id", 0))
             if self.is_3d:
                 pts = self._project(r, cam)
                 if pts is None:
                     continue
                 for a, b in BOX_3D_EDGES:
-                    cv2.line(canvas, pts[a], pts[b], colour, 1, cv2.LINE_AA)
+                    cv2.line(canvas, pts[a], pts[b], colour, thick, cv2.LINE_AA)
+                _label(canvas, str(i), min(p[0] for p in pts), min(p[1] for p in pts), colour)
             else:
                 try:
                     x0, y0 = int(round(r["bounding_box_2d.min.x"])), int(round(r["bounding_box_2d.min.y"]))
@@ -213,7 +229,8 @@ class BBoxStream:
                     continue
                 if x1 <= x0 or y1 <= y0:
                     continue
-                cv2.rectangle(canvas, (x0, y0), (x1, y1), colour, 2)
+                cv2.rectangle(canvas, (x0, y0), (x1, y1), colour, thick)
+                _label(canvas, str(i), x0, y0, colour)
             drawn += 1
         return drawn
 
