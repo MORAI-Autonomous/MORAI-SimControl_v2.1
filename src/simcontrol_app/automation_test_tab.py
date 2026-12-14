@@ -28,7 +28,10 @@ C_PASS = (80, 200, 120)
 C_FAIL = (235, 90, 90)
 C_WARN = (240, 170, 60)
 
-AUTOMATION_DIR = Path(__file__).resolve().parents[2] / "automation"
+# SIMCONTROL_AUTOMATION_DIR points the tab at another test folder, e.g. tests/fixtures/automation_demo
+# (fake areas with failures that need no simulator) to try the result views
+AUTOMATION_DIR = Path(os.environ.get("SIMCONTROL_AUTOMATION_DIR")
+                      or Path(__file__).resolve().parents[2] / "automation").resolve()
 SWEEP = "sweep"
 LOG_LINES = 20_000          # whole run kept for the log view and its search
 LOG_REFRESH_SEC = 0.5
