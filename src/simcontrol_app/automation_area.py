@@ -132,6 +132,9 @@ class AutomationArea:
         self._open: Dict[int, bool] = {}     # group -> header open, kept across list rebuilds
         self._items: Dict[str, int] = {}     # API name -> its selectable
         self.mono_font = 0                   # set by the app: fixed-width font for JSON
+        self.split = 0.5                     # request share of the request + response width
+        self._size = (0, 0)
+        self._pending: Optional[Dict[str, Any]] = None  # saved state waiting for the API list
 
     # ---- build ----------------------------------------------------------------
 
@@ -156,6 +159,10 @@ class AutomationArea:
                     dpg.add_button(label="초기화", height=32, callback=lambda: self._select(self.selected))
                     dpg.add_button(label="Python 코드 복사", height=32, callback=self._copy_python)
                 dpg.add_text("", tag="au_req_note", color=C_FAINT)
+            # Drag this bar to share the width between request and response
+            dpg.add_button(tag="au_split", label="", width=6)
+            with dpg.tooltip("au_split"):
+                dpg.add_text("끌어서 요청 / 응답 너비 조절")
             with dpg.child_window(tag="au_right", border=True):
                 with dpg.group(horizontal=True):
                     dpg.add_text("응답", color=C_MUTED)
@@ -176,11 +183,25 @@ class AutomationArea:
                 dpg.bind_item_font(tag, self.mono_font)
 
     def set_size(self, width: int, height: int) -> None:
-        side = max(300, (width - LIST_W - 24) // 2)
-        for tag in ("au_left", "au_mid", "au_right"):
+        self._size = (width, height)
+        for tag in ("au_left", "au_mid", "au_right", "au_split"):
             dpg.configure_item(tag, height=height)
-        dpg.configure_item("au_mid", width=side)
-        dpg.configure_item("au_right", width=side)
+        self._apply_split()
+
+    def _apply_split(self) -> None:
+        width = self._size[0]
+        both = max(600, width - LIST_W - 40)
+        mid = int(both * self.split)
+        dpg.configure_item("au_mid", width=mid)
+        dpg.configure_item("au_right", width=both - mid)
+
+    def _drag_split(self) -> None:
+        both = max(600, self._size[0] - LIST_W - 40)
+        x = dpg.get_mouse_pos(local=False)[0] - dpg.get_item_rect_min("au_mid")[0]
+        split = min(0.8, max(0.2, x / both))
+        if abs(split - self.split) > 0.002:
+            self.split = split
+            self._apply_split()
 
     def tick(self, shown: bool) -> None:
         if not shown:
@@ -190,8 +211,11 @@ class AutomationArea:
         if key != self._ops_key:
             self._ops_key = key
             self._fill_list()
+            self._apply_pending()
         if getattr(self, "_scroll_pending", False):
             self._scroll_to_hit()
+        if dpg.is_item_active("au_split"):
+            self._drag_split()
 
     # ---- list -----------------------------------------------------------------
 
@@ -218,6 +242,8 @@ class AutomationArea:
             if word and word not in name.lower():
                 continue
             groups.setdefault(op["opcode"] >> 16, []).append(name)
+        if self._pending is not None:
+            self._open.update({int(g, 16): True for g in self._pending.get("open", [])})
         shown = sum(len(v) for v in groups.values())
         dpg.set_value("au_count", f"{shown} / {len(ops)}개")
         for g in sorted(groups):
@@ -229,6 +255,55 @@ class AutomationArea:
                     self._items[name] = dpg.add_selectable(label=("  " if is_read_only(name) else "● ") + name,
                                        default_value=name == self.selected,
                                        callback=lambda s, a, u: self._select(u), user_data=name)
+
+    # ---- saved state (user_state) ---------------------------------------------
+
+    def export_state(self) -> Dict[str, Any]:
+        for g, tag in getattr(self, "_headers", {}).items():
+            if dpg.does_item_exist(tag):
+                self._open[g] = bool(dpg.get_value(tag))
+        if self._pending is not None:
+            return self._pending  # not applied yet: keep what was saved
+        return {
+            "open": [f"{g:x}" for g, o in self._open.items() if o],
+            "selected": self.selected or "",
+            "request": dpg.get_value("au_request"),
+            "search": dpg.get_value("au_search"),
+            "resp_search": dpg.get_value("au_resp_search"),
+            "mode": dpg.get_value("au_resp_mode"),
+            "split": round(self.split, 3),
+            # Requests only: responses can be megabytes (images)
+            "history": [{"op": c.op, "request": c.request, "ok": c.ok, "ms": c.ms, "at": c.at}
+                        for c in self.history[:20]],
+        }
+
+    def restore_state(self, state: Optional[Dict[str, Any]]) -> None:
+        """Saved layout now; the picked API and its request once the API list is in (after connect)."""
+        if not state:
+            return
+        self.split = float(state.get("split", 0.5))
+        self._apply_split()
+        dpg.set_value("au_search", state.get("search", ""))
+        dpg.set_value("au_resp_search", state.get("resp_search", ""))
+        dpg.set_value("au_resp_mode", state.get("mode", "코드"))
+        self.history = [Call(h["op"], h["request"], "(이전 실행의 호출 · 응답은 저장하지 않음)", h["ok"], h["ms"], h["at"])
+                        for h in state.get("history", []) if "op" in h]
+        self._fill_history()
+        self._pending = state
+        self._apply_pending()
+
+    def _apply_pending(self) -> None:
+        state = self._pending
+        if state is None or not self._ops():
+            return
+        self._pending = None
+        self._open.update({int(g, 16): True for g in state.get("open", [])})
+        self._fill_list()
+        name = state.get("selected", "")
+        if name in self._ops():
+            self._select(name)
+            if state.get("request"):
+                dpg.set_value("au_request", state["request"])
 
     def _select(self, name: Optional[str]) -> None:
         if not name:

@@ -847,6 +847,7 @@ class SimControlApp:
         user_state.apply_widgets(g("widgets", {}))
         self.send_area._set_tab(g("send_tab", "veh"))
         self.examples_area._set_tab(g("examples_tab", "pf"))
+        self.automation_area.restore_state(g("automation", {}))
         self._select_area(g("area", "view"))
 
     def _enter_suite(self, key: str) -> None:
@@ -875,6 +876,7 @@ class SimControlApp:
             "suite": dpg.get_value("in_suite").strip(), "area": self.area, "drawer_open": self.drawer_open,
             "log_level": dpg.get_value("log_level"), "log_search": dpg.get_value("log_search"),
             "send_tab": self.send_area.tab, "examples_tab": self.examples_area.tab,
+            "automation": self.automation_area.export_state(),
             "widgets": user_state.capture_widgets(),
             "window": {"w": dpg.get_viewport_width(), "h": dpg.get_viewport_height(),
                        "pos": list(dpg.get_viewport_pos())},
