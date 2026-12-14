@@ -197,6 +197,7 @@ class ViewArea:
                  get_mode: Callable[[], str] = lambda: "") -> None:
         self._call = call
         self._get_mode = get_mode   # scenario mode from the app's status poll
+        self._toggling = False
         self._is_connected = is_connected
         self.streams: List[Stream] = []
         self.views: List[Optional[View]] = [None] * MAX_VIEWS
@@ -596,6 +597,12 @@ class ViewArea:
         dpg.set_value("va_src_note", f"{len(streams)}개 · 표시 가능 {n_cam}개")
 
     def _set_active(self, stream: Stream, active: bool) -> None:
+        # One click once: the list is rebuilt under the mouse after a change, and the new button took
+        # the same click again (the log showed every change undone 0.3 s later)
+        now = time.monotonic()
+        if self._toggling or now < getattr(self, "_toggle_quiet_until", 0.0):
+            return
+        self._toggling = True
         word = "활성" if active else "비활성"
         dpg.set_value("va_src_note", f"{stream.name} {word}로 바꾸는 중…")
 
@@ -608,7 +615,12 @@ class ViewArea:
             else:
                 ui_queue.post(lambda: log_store.info("보기", f"{stream.name} → {word}"))
             ui_queue.post(self.refresh_sources)   # the list shows the simulator's state either way
+            ui_queue.post(self._toggle_done)
         threading.Thread(target=worker, daemon=True).start()
+
+    def _toggle_done(self) -> None:
+        self._toggling = False
+        self._toggle_quiet_until = time.monotonic() + 1.0
 
     # ---- views --------------------------------------------------------------
 
