@@ -303,6 +303,7 @@ class SimControlApp:
 
     def build(self) -> None:
         self._load_font()
+        self.automation_area.mono_font = self.mono_font
         self._build_theme()
         with dpg.window(tag="start_win", no_title_bar=True, no_move=True, no_resize=True):
             self._build_start()

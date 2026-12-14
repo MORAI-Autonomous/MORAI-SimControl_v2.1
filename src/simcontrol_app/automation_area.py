@@ -130,6 +130,7 @@ class AutomationArea:
         self._last_fields: Dict[str, Any] = {}
         self._open: Dict[int, bool] = {}     # group -> header open, kept across list rebuilds
         self._items: Dict[str, int] = {}     # API name -> its selectable
+        self.mono_font = 0                   # set by the app: fixed-width font for JSON
 
     # ---- build ----------------------------------------------------------------
 
@@ -169,6 +170,9 @@ class AutomationArea:
                 with dpg.child_window(tag="au_resp_code", border=False, height=-1, horizontal_scrollbar=True):
                     pass
                 dpg.add_input_text(tag="au_response", multiline=True, readonly=True, width=-1, height=-1, show=False)
+        if self.mono_font:
+            for tag in ("au_request", "au_response"):
+                dpg.bind_item_font(tag, self.mono_font)
 
     def set_size(self, width: int, height: int) -> None:
         side = max(300, (width - LIST_W - 24) // 2)
@@ -356,7 +360,10 @@ class AutomationArea:
         word = dpg.get_value("au_resp_search").strip().lower()
         width = len(str(len(lines)))
         with dpg.table(parent="au_resp_code", header_row=False, clipper=True, policy=dpg.mvTable_SizingFixedFit,
-                       borders_innerV=False, pad_outerX=False):
+                       borders_innerV=False, pad_outerX=False) as table:
+            dpg.bind_item_theme(table, self._code_theme())
+            if self.mono_font:
+                dpg.bind_item_font(table, self.mono_font)
             dpg.add_table_column(width_fixed=True)
             dpg.add_table_column(width_stretch=True)
             for n, segs in enumerate(lines):
@@ -378,6 +385,16 @@ class AutomationArea:
         if self._hit_lines:
             self._next_hit()
 
+    @staticmethod
+    def _code_theme() -> str:
+        """Editor-tight rows: no gap between lines, a little room after the line number."""
+        if not dpg.does_item_exist("th_code_view"):
+            with dpg.theme(tag="th_code_view"):
+                with dpg.theme_component(dpg.mvAll):
+                    dpg.add_theme_style(dpg.mvStyleVar_CellPadding, 6, 1)
+                    dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 0, 0)
+        return "th_code_view"
+
     def _paint_hits(self) -> None:
         table = dpg.get_item_children("au_resp_code", 1)
         if not table:
@@ -389,7 +406,8 @@ class AutomationArea:
         if not getattr(self, "_hit_lines", None):
             return
         self._hit_at = (self._hit_at + 1) % len(self._hit_lines)
-        row_h = dpg.get_text_size("0")[1] + 4 if dpg.get_text_size("0") else 18
+        size = dpg.get_text_size("0")
+        row_h = (size[1] if size else 16) + 2
         dpg.set_y_scroll("au_resp_code", max(0, self._hit_lines[self._hit_at] * row_h - 60))
         word = dpg.get_value("au_resp_search").strip()
         dpg.set_value("au_resp_note", f"'{word}' {self._hit_at + 1} / {len(self._hit_lines)}줄 "
@@ -423,7 +441,7 @@ def json_lines(obj: Any) -> List[List[tuple]]:
     out: List[List[tuple]] = []
 
     def guides(depth: int) -> List[tuple]:
-        return [("│ ", J_GUIDE)] * depth
+        return [("|  ", J_GUIDE)] * depth
 
     def emit(value: Any, depth: int, key: Optional[str], comma: bool) -> None:
         head = guides(depth)
