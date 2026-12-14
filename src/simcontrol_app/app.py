@@ -15,6 +15,7 @@ import traceback
 from pathlib import Path
 import threading
 import time
+from collections import deque
 from typing import Any, Callable, Dict, Optional
 
 import dearpygui.dearpygui as dpg
@@ -35,6 +36,7 @@ TITLE = "MORAI SimControl"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 20000
 POLL_SEC = 1.0
+FPS_SAMPLES = 5  # top-bar FPS is the mean of this many polls
 LOG_ROWS_MAX = 500
 BODY_PX = 18
 TITLE_PX = 32
@@ -712,12 +714,23 @@ class SimControlApp:
         self.send_area.place.on_status(status)
         self.examples_area.on_status(status)
         self.replay_area.on_status(status)
-        dpg.set_value("tb_time", self._time_text(tm))
+        dpg.set_value("tb_time", self._time_text(tm, self._smoothed_fps(tm)))
         self.stepper.on_status(status, tm)
         self._show_stepper()
 
+    def _smoothed_fps(self, tm: Dict[str, Any]) -> Optional[float]:
+        # measured_fps covers only the last frame and jumps between polls; show the mean of the last
+        # FPS_SAMPLES polls instead
+        fps = (tm.get("state") or {}).get("measured_fps")
+        samples = self.__dict__.setdefault("_fps_samples", deque(maxlen=FPS_SAMPLES))
+        if not fps:
+            samples.clear()
+            return None
+        samples.append(float(fps))
+        return sum(samples) / len(samples)
+
     @staticmethod
-    def _time_text(tm: Dict[str, Any]) -> str:
+    def _time_text(tm: Dict[str, Any], fps: Optional[float] = None) -> str:
         config, st = tm.get("config") or {}, tm.get("state") or {}
         mode = config.get("mode", "")
         if mode == "TIME_MODE_FIXED":
@@ -728,7 +741,7 @@ class SimControlApp:
             return ""
         # Measured FPS next to the mode: sensors are made once per rendered frame, so a stream below its
         # target rate while FPS is low is the simulator's pace, not the receiver
-        fps, rtf = st.get("measured_fps"), st.get("measured_rtf")
+        rtf = st.get("measured_rtf")
         if fps:
             text += f" · {float(fps):.0f} FPS"
         return text + (f" · RTF {float(rtf):.2f}" if rtf is not None else "")
