@@ -28,7 +28,10 @@ from utils import ui_queue
 from utils.project_paths import ROOT_DIR
 from utils.template_paths import resolve_template_path
 
-MAX_VIEWS = 4
+MAX_VIEWS = 9
+# Layout buttons: key, label, columns and how many views the grid shows ("1" shows the selected one)
+LAYOUTS = (("1", "1", 1, 1), ("1x2", "1|1", 2, 2), ("2x2", "2×2", 2, 4), ("3x2", "3×2", 3, 6), ("3x3", "3×3", 3, 9))
+GRID_ROWS = 3
 INSPECT_W = 300
 SIDE_MIN_W = 1100
 INSPECT_BELOW_H = 260  # below this width the inspector goes under the views
@@ -206,7 +209,7 @@ class ViewArea:
                     dpg.bind_item_theme("va_btn_src", "th_primary")
                     dpg.add_spacer(width=16)
                     dpg.add_text("배치", color=C_MUTED)
-                    for key, label in (("1", "1"), ("1x2", "1|1"), ("2x2", "2×2")):
+                    for key, label, _cols, _cap in LAYOUTS:
                         dpg.add_button(tag=f"va_lay_{key}", label=label, width=56,
                                        callback=lambda s, a, u: self._set_layout(u), user_data=key)
                     dpg.add_spacer(width=16)
@@ -226,10 +229,10 @@ class ViewArea:
                 dpg.add_text("소스를 추가하면 여기에 뷰가 생깁니다.", tag="va_empty", color=C_FAINT)
                 with dpg.group(tag="va_main"):
                     with dpg.group(tag="va_grid"):
-                        for row in range(2):
+                        for row in range(GRID_ROWS):
                             with dpg.group(horizontal=True, tag=f"va_row{row}"):
-                                for col in range(2):
-                                    self._build_view_frame(row * 2 + col)
+                                for col in range(MAX_VIEWS // GRID_ROWS):
+                                    self._build_view_frame(row * (MAX_VIEWS // GRID_ROWS) + col)
                     with dpg.child_window(tag="va_inspect", width=INSPECT_W, border=True, show=False):
                         dpg.add_text("검사: -", tag="va_ins_title", color=C_TEXT)
                         self._build_kv("va_info", INFO_ROWS)
@@ -506,7 +509,7 @@ class ViewArea:
     def add_view(self, stream: Stream) -> None:
         slot = next((i for i, v in enumerate(self.views) if v is None), None)
         if slot is None:
-            log_store.warn("보기", "뷰는 최대 4개입니다. 하나를 닫고 추가하세요.")
+            log_store.warn("보기", f"뷰는 최대 {MAX_VIEWS}개입니다. 하나를 닫고 추가하세요.")
             return
         view = View(index=slot, stream=stream)
         try:
@@ -536,6 +539,12 @@ class ViewArea:
             self.selected = slot
         if self.layout == "1":
             self.selected = slot
+        else:
+            # A grid too small for the open views grows to the next one that holds them all
+            count = sum(1 for v in self.views if v)
+            if count > self._layout_cap():
+                self.layout = next(k for k, _l, _c, cap in LAYOUTS if cap >= count and k != "1")
+                self._bind_layout_buttons()
         self._apply_views()
         self._fill_sources(self.streams)
 
@@ -812,10 +821,16 @@ class ViewArea:
 
     # ---- layout -------------------------------------------------------------
 
+    def _layout_cap(self) -> int:
+        return next(cap for k, _l, _c, cap in LAYOUTS if k == self.layout)
+
+    def _bind_layout_buttons(self) -> None:
+        for k, _l, _c, _cap in LAYOUTS:
+            dpg.bind_item_theme(f"va_lay_{k}", "th_selected" if k == self.layout else 0)
+
     def _set_layout(self, key: str) -> None:
         self.layout = key
-        for k in ("1", "1x2", "2x2"):
-            dpg.bind_item_theme(f"va_lay_{k}", "th_selected" if k == key else 0)
+        self._bind_layout_buttons()
         self._apply_views()
 
     def set_size(self, width: int, height: int) -> None:
@@ -827,13 +842,13 @@ class ViewArea:
         if self.layout == "1":
             shown = [self.selected] if self.selected is not None else []
             cols = 1
-        elif self.layout == "1x2":
-            shown = open_slots[:2]
-            cols = 2
         else:
-            shown = open_slots
+            # Views past the grid keep receiving but are not shown; the inspector still follows the selection
+            max_cols = next(c for k, _l, c, _cap in LAYOUTS if k == self.layout)
+            shown = open_slots[:self._layout_cap()]
             # Fewer views than the grid holds: let them grow instead of leaving empty cells.
-            cols = 1 if len(shown) <= 1 else 2
+            cols = 1 if len(shown) <= 1 else (2 if len(shown) <= 4 or self.layout == "1x2" else max_cols)
+            cols = min(cols, max_cols)
         rows = max(1, (len(shown) + cols - 1) // cols) if shown else 1
         width = getattr(self, "width", 900)
         height = getattr(self, "height", 600)
