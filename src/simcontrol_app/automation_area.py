@@ -210,6 +210,7 @@ class AutomationArea:
     def set_size(self, width: int, height: int) -> None:
         height -= 32  # tab buttons
         self._size = (width, height)
+        self.tests.set_size(width, height)
         for tag in ("au_left", "au_mid", "au_right", "au_split"):
             dpg.configure_item(tag, height=height)
         self._apply_split()

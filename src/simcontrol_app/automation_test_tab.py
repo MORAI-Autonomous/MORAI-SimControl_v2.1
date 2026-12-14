@@ -94,7 +94,9 @@ class AutomationTestTab:
         self._outputs: Dict[str, List[str]] = {}   # "area/file::test" -> what the test printed
         self._reasons: Dict[str, str] = {}         # failed test -> one-line reason (junit.xml)
         self._cur_id = ""
-        self._detail_key = ""    # area whose failures are open below the table
+        self._detail_key = ""    # area whose failures are open under its row
+        self._open_fail = ""     # failure whose log is open under it
+        self._fail_log_h = 0
         self._current = ""       # test running now
 
     # ---- build ----------------------------------------------------------------
@@ -118,18 +120,12 @@ class AutomationTestTab:
             dpg.add_text("", tag="at_summary", color=C_TEXT)
             dpg.add_progress_bar(tag="at_progress", default_value=0.0, width=-1, overlay="")
             dpg.add_text("", tag="at_current", color=C_ACCENT)
-            with dpg.table(tag="at_table", header_row=True, resizable=True, policy=dpg.mvTable_SizingStretchProp,
-                           borders_innerH=True, row_background=True, height=420, scrollY=True):
-                dpg.add_table_column(label="", width_fixed=True, init_width_or_weight=28)
-                dpg.add_table_column(label="영역", init_width_or_weight=4.0)
-                dpg.add_table_column(label="폴더", init_width_or_weight=1.6)
-                dpg.add_table_column(label="테스트", init_width_or_weight=0.7)
-                dpg.add_table_column(label="상태", init_width_or_weight=1.3)
-                dpg.add_table_column(label="결과", init_width_or_weight=2.0)
-                dpg.add_table_column(label="시간", init_width_or_weight=0.8)
-                dpg.add_table_column(label="", width_fixed=True, init_width_or_weight=70)
+            # One small table per row with the same column weights, so the columns line up and a
+            # full-width block (failures, then a failure's log) can sit right under its area's row
+            self._row_table("at_head", header=True)
+            with dpg.child_window(tag="at_list", height=300, border=False):
                 for a in self.areas:
-                    with dpg.table_row():
+                    with dpg.table_row(parent=self._row_table(f"at_row_{a.key}")):
                         dpg.add_checkbox(tag=f"at_chk_{a.key}", default_value=a.key != SWEEP)
                         dpg.add_selectable(label=a.label + ("  (전수 조사 · 오래 걸림)" if a.key == SWEEP else ""),
                                            tag=f"at_name_{a.key}",
@@ -141,20 +137,47 @@ class AutomationTestTab:
                         dpg.add_text("", tag=f"at_time_{a.key}", color=C_MUTED)
                         dpg.add_button(label="실행", tag=f"at_run_{a.key}", width=-1,
                                        callback=lambda s, ap, u: self.run([u]), user_data=a.key)
-            # Failures of the clicked area, then the picked failure's output (hidden until used)
-            with dpg.group(tag="at_detail", show=False):
-                dpg.add_text("", tag="at_detail_title", color=C_FAIL)
-                with dpg.child_window(tag="at_fail_list", height=60, border=True):
-                    pass
-                dpg.add_text("", tag="at_fail_title", color=C_TEXT, show=False)
-                dpg.add_input_text(tag="at_fail_log", multiline=True, readonly=True, width=-1, height=280,
-                                   show=False)
+                    dpg.add_group(tag=f"at_det_{a.key}", indent=36, show=False)
             with dpg.group(horizontal=True):
                 dpg.add_text("실행 로그", color=C_MUTED)
                 dpg.add_input_text(tag="at_log_search", hint="로그에서 찾기 (맞는 줄만 표시)", width=360,
                                    callback=lambda: self._show_log())
                 dpg.add_text("", tag="at_log_note", color=C_FAINT)
             dpg.add_input_text(tag="at_log", multiline=True, readonly=True, width=-1, height=320)
+
+    COLUMNS = (("", 0), ("영역", 4.0), ("폴더", 1.6), ("테스트", 0.7), ("상태", 1.3), ("결과", 2.0), ("시간", 0.8),
+               ("", 0))
+
+    def _row_table(self, tag: str, header: bool = False) -> str:
+        with dpg.table(tag=tag, header_row=header, policy=dpg.mvTable_SizingStretchProp,
+                       row_background=False):
+            for i, (label, weight) in enumerate(self.COLUMNS):
+                if weight:
+                    dpg.add_table_column(label=label, init_width_or_weight=weight)
+                else:
+                    dpg.add_table_column(label=label, width_fixed=True, init_width_or_weight=28 if i == 0 else 70)
+        return tag
+
+
+    def set_size(self, width: int, height: int) -> None:
+        self._height = height
+        self._relayout()
+
+    def _relayout(self) -> None:
+        """List as tall as its rows and open details (up to 65 %); the run log fills the rest to the bottom."""
+        height = getattr(self, "_height", 0)
+        if not height or not dpg.does_item_exist("at_list"):
+            return
+        top = 200   # buttons, warning, summary, progress, now, column header
+        rows = len(self.areas) * 32
+        for a in self.areas:
+            if a.key == self._detail_key:
+                rows += 30 + max(1, len(a.failures)) * 26
+                if self._open_fail:
+                    rows += self._fail_log_h + 30
+        list_h = max(120, min(rows + 8, int((height - top) * 0.65)))
+        dpg.configure_item("at_list", height=list_h)
+        dpg.configure_item("at_log", height=max(120, height - top - list_h - 40))
 
     def show(self, visible: bool) -> None:
         dpg.configure_item("at_body", show=visible)
@@ -336,11 +359,10 @@ class AutomationTestTab:
         dpg.set_value(f"at_res_{a.key}", " · ".join(parts))
         dpg.configure_item(f"at_res_{a.key}", color=C_FAIL if a.failed else C_MUTED)
         dpg.set_value(f"at_time_{a.key}", f"{a.seconds:.0f} s" if a.seconds else "")
-        row = self.areas.index(a)
         if a.state == "실행 중":
-            dpg.highlight_table_row("at_table", row, ROW_RUN)
+            dpg.highlight_table_row(f"at_row_{a.key}", 0, ROW_RUN)
         else:
-            dpg.unhighlight_table_row("at_table", row)
+            dpg.unhighlight_table_row(f"at_row_{a.key}", 0)
 
     def _paint_summary(self, final: bool = False) -> None:
         run = [a for a in self.areas if a.key in self._running_keys]
@@ -396,38 +418,39 @@ class AutomationTestTab:
     def _pick_area(self, key: str) -> None:
         dpg.set_value(f"at_name_{key}", False)  # a click opens the details; the row is not a toggle
         self._detail_key = "" if self._detail_key == key else key
+        self._open_fail = ""
         self._fill_detail()
 
     def _fill_detail(self) -> None:
+        for a in self.areas:
+            box = f"at_det_{a.key}"
+            dpg.delete_item(box, children_only=True)
+            dpg.configure_item(box, show=a.key == self._detail_key)
         area = next((a for a in self.areas if a.key == self._detail_key), None)
-        dpg.delete_item("at_fail_list", children_only=True)
-        dpg.configure_item("at_fail_title", show=False)
-        dpg.configure_item("at_fail_log", show=False)
-        if area is None:
-            dpg.configure_item("at_detail", show=False)
-            return
-        dpg.configure_item("at_detail", show=True)
-        if not area.failures:
-            dpg.set_value("at_detail_title", f"{area.label} — 실패 없음")
-            dpg.configure_item("at_detail_title", color=C_PASS)
-            dpg.configure_item("at_fail_list", show=False)
-            return
-        dpg.set_value("at_detail_title", f"{area.label} — 실패 {len(area.failures)}  (눌러서 로그 보기)")
-        dpg.configure_item("at_detail_title", color=C_FAIL)
-        dpg.configure_item("at_fail_list", show=True, height=min(8, len(area.failures)) * 24 + 12)
-        for tid in area.failures:
-            name = tid.split("::", 1)[-1]
-            reason = self._reasons.get(tid, "")
-            dpg.add_selectable(label=f"✗ {name}" + (f"    {reason}" if reason else ""), parent="at_fail_list",
-                               callback=lambda s, ap, u: self._pick_failure(u), user_data=tid)
+        self._fail_log_h = 0
+        if area is not None:
+            box = f"at_det_{area.key}"
+            if not area.failures:
+                dpg.add_text("실패 없음" if area.state == "완료" else "실패 없음 (아직 결과 없음)",
+                             parent=box, color=C_PASS)
+            for tid in area.failures:
+                name = tid.split("::", 1)[-1]
+                reason = self._reasons.get(tid, "")
+                is_open = tid == self._open_fail
+                dpg.add_selectable(label=f"{'▼' if is_open else '▶'} ✗ {name}" + (f"      {reason}" if reason else ""),
+                                   parent=box, default_value=is_open,
+                                   callback=lambda s, ap, u: self._pick_failure(u), user_data=tid)
+                if is_open:
+                    lines = self._outputs.get(tid, ["(출력 없음)"])
+                    self._fail_log_h = min(420, max(80, len(lines) * 17 + 16))
+                    dpg.add_input_text(parent=box, default_value="\n".join(lines), multiline=True, readonly=True,
+                                       width=-1, height=self._fail_log_h)
+            dpg.add_spacer(parent=box, height=4)
+        self._relayout()
 
     def _pick_failure(self, tid: str) -> None:
-        for item in dpg.get_item_children("at_fail_list", 1) or []:
-            dpg.set_value(item, dpg.get_item_user_data(item) == tid)
-        dpg.set_value("at_fail_title", tid)
-        dpg.configure_item("at_fail_title", show=True)
-        dpg.set_value("at_fail_log", "\n".join(self._outputs.get(tid, ["(출력 없음)"])))
-        dpg.configure_item("at_fail_log", show=True)
+        self._open_fail = "" if self._open_fail == tid else tid
+        self._fill_detail()
 
     def _read_junit(self) -> None:
         """Reason and traceback of each failed test from the run's junit.xml (pytest prints them only at the end)."""
