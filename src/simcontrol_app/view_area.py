@@ -196,6 +196,7 @@ class ViewArea:
         self.selected: Optional[int] = None
         self._last_inspect = 0.0
         self.width = 900
+        self._pending_state: Optional[Dict[str, Any]] = None  # saved views to open once the list arrives
  # scenario state from the app's status poll ("" until the first one)
 
     # ---- build --------------------------------------------------------------
@@ -435,6 +436,69 @@ class ViewArea:
 
     # ---- sources ------------------------------------------------------------
 
+    # ---- saved state (user_state) ---------------------------------------------
+
+    # Receiver options kept per view (LiDAR / depth / radar display settings)
+    RX_OPTIONS = ("range_m", "color", "max_points", "scale", "max_m", "range_choice")
+
+    def export_state(self) -> Dict[str, Any]:
+        views = []
+        for v in self.views:
+            if v is None:
+                continue
+            rx = {k: getattr(v.receiver, k) for k in self.RX_OPTIONS
+                  if isinstance(getattr(v.receiver, k, None), (int, float, str))}
+            views.append({"name": v.stream.name, "vtype": v.vtype, "ctype": v.ctype,
+                          "chart_hidden": v.chart_hidden, "rx": rx})
+        sel = self.views[self.selected] if self.selected is not None else None
+        return {"layout": self.layout, "views": views, "selected": sel.stream.name if sel else "",
+                "sources": bool(dpg.does_item_exist("va_sources") and dpg.is_item_shown("va_sources"))}
+
+    def restore_state(self, state: Optional[Dict[str, Any]]) -> None:
+        """Close the views and reopen the saved ones (by network name) when the list next arrives."""
+        self.stop_all()
+        self._pending_state = state or {}
+        self._set_layout(self._pending_state.get("layout", "2x2"))
+        if self._pending_state.get("sources", True) != dpg.is_item_shown("va_sources"):
+            self._toggle_sources()
+        if self._is_connected():
+            self.refresh_sources()
+
+    def _restore_pending(self) -> None:
+        state, self._pending_state = self._pending_state, None
+        if not state or not state.get("views"):
+            return
+        by_name = {st.name: st for st in self.streams}
+        missing = []
+        for saved in state["views"]:
+            st = by_name.get(saved.get("name", ""))
+            if st is None or any(v is not None and v.stream.name == st.name for v in self.views):
+                missing.append(saved.get("name", "?"))
+                continue
+            self.add_view(st)
+            view = next((v for v in self.views if v is not None and v.stream.name == st.name), None)
+            if view is None:
+                continue
+            for k, val in (saved.get("rx") or {}).items():
+                if k in self.RX_OPTIONS and hasattr(view.receiver, k):
+                    setattr(view.receiver, k, val)
+            vts, cts = view_types(st), chart_types(st)
+            if saved.get("vtype") in vts:
+                dpg.set_value(view.tag("vtype"), saved["vtype"])
+                self._set_vtype(view.index, saved["vtype"])
+            if saved.get("ctype") in cts:
+                dpg.set_value(view.tag("ctype"), saved["ctype"])
+                self._set_ctype(view.index, saved["ctype"])
+            view.chart_hidden = bool(saved.get("chart_hidden", True))
+        self._set_layout(state.get("layout", self.layout))
+        sel = next((v.index for v in self.views if v is not None and v.stream.name == state.get("selected")), None)
+        if sel is not None:
+            self.selected = sel
+        self._apply_views()
+        self._fill_sources(self.streams)
+        if missing:
+            log_store.info("보기", f"저장된 뷰 중 지금 없는 것은 열지 않았습니다: {', '.join(missing)}")
+
     def _toggle_sources(self) -> None:
         show = not dpg.is_item_shown("va_sources")
         dpg.configure_item("va_sources", show=show)
@@ -486,7 +550,7 @@ class ViewArea:
                 ui_queue.post(lambda e=exc: (dpg.set_value("va_src_note", f"실패: {e}"),
                                              log_store.error("보기", f"ListNetworks 실패: {e}")))
                 return
-            ui_queue.post(lambda s=streams: self._fill_sources(s))
+            ui_queue.post(lambda s=streams: (self._fill_sources(s), self._restore_pending()))
         threading.Thread(target=worker, daemon=True).start()
 
     def _fill_sources(self, streams: List[Stream]) -> None:
