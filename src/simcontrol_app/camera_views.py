@@ -121,13 +121,13 @@ def packed_bgr(value: int) -> tuple:
 
 
 def _label(canvas: np.ndarray, text: str, x: int, y: int, colour: tuple) -> None:
-    """Box number on a dark plate just above (x, y)."""
+    """Box label just above (x, y): the text only, with a thin dark edge so it reads on an image too."""
     scale = max(0.4, canvas.shape[0] / 900)
     (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
-    y = max(th + 4, y - 4)
-    x = min(max(0, x), canvas.shape[1] - tw - 4)
-    cv2.rectangle(canvas, (x, y - th - 4), (x + tw + 4, y + 2), (20, 20, 20), -1)
-    cv2.putText(canvas, text, (x + 2, y - 1), cv2.FONT_HERSHEY_SIMPLEX, scale, colour, 1, cv2.LINE_AA)
+    y = max(th + 2, y - 4)
+    x = min(max(0, x), canvas.shape[1] - tw - 2)
+    cv2.putText(canvas, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 3, cv2.LINE_AA)
+    cv2.putText(canvas, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, colour, 1, cv2.LINE_AA)
 
 
 class BBoxStream:
