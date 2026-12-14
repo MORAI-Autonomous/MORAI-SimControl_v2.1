@@ -220,7 +220,7 @@ class BBoxStream:
                     continue
                 for a, b in BOX_3D_EDGES:
                     cv2.line(canvas, pts[a], pts[b], colour, thick, cv2.LINE_AA)
-                _label(canvas, str(i), min(p[0] for p in pts), min(p[1] for p in pts), colour)
+                _label(canvas, self.box_text(i, r), min(p[0] for p in pts), min(p[1] for p in pts), colour)
             else:
                 try:
                     x0, y0 = int(round(r["bounding_box_2d.min.x"])), int(round(r["bounding_box_2d.min.y"]))
@@ -230,9 +230,14 @@ class BBoxStream:
                 if x1 <= x0 or y1 <= y0:
                     continue
                 cv2.rectangle(canvas, (x0, y0), (x1, y1), colour, thick)
-                _label(canvas, str(i), x0, y0, colour)
+                _label(canvas, self.box_text(i, r), x0, y0, colour)
             drawn += 1
         return drawn
+
+    @staticmethod
+    def box_text(i: int, r: dict) -> str:
+        """Box label: its number in the list chart (from 1) and its class colour code."""
+        return f"{i + 1} {int(r.get('class_id', 0)) & 0xFFFFFF:06X}"
 
     @staticmethod
     def _project(r: dict, cam: dict) -> Optional[list]:
@@ -263,12 +268,12 @@ class BBoxStream:
                 xs = [float(r.get(f"bounding_box_3D8_points.corner_points_{k}.x", 0)) for k in range(1, 9)]
                 ys = [float(r.get(f"bounding_box_3D8_points.corner_points_{k}.y", 0)) for k in range(1, 9)]
                 zs = [float(r.get(f"bounding_box_3D8_points.corner_points_{k}.z", 0)) for k in range(1, 9)]
-                out.append([str(i), f"{int(r.get('class_id', 0)) & 0xFFFFFF:06X}",
+                out.append([str(i + 1), f"{int(r.get('class_id', 0)) & 0xFFFFFF:06X}",
                             f"{int(r.get('instance_id', 0)) & 0xFFFFFF:06X}",
                             f"{sum(zs) / 8:.1f}", f"{sum(xs) / 8:.1f}", f"{sum(ys) / 8:.1f}"])
         else:
             cols = ["#", "class", "instance", "x0", "y0", "x1", "y1"]
-            out = [[str(i), f"{int(r.get('class_id', 0)) & 0xFFFFFF:06X}",
+            out = [[str(i + 1), f"{int(r.get('class_id', 0)) & 0xFFFFFF:06X}",
                     f"{int(r.get('instance_id', 0)) & 0xFFFFFF:06X}",
                     f"{r.get('bounding_box_2d.min.x', 0):.0f}", f"{r.get('bounding_box_2d.min.y', 0):.0f}",
                     f"{r.get('bounding_box_2d.max.x', 0):.0f}", f"{r.get('bounding_box_2d.max.y', 0):.0f}"]
