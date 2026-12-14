@@ -192,6 +192,14 @@ def interval_stats(arrivals: List[float], target_hz: int) -> Dict[str, Any]:
     return out
 
 
+# Camera settings_json key of the output each camera template sends
+CAMERA_OUTPUT_KEY = {
+    "Camera Compressed": "imageType_Compressed", "Camera RGB Raw": "imageType_Raw", "Camera Depth": "imageType_Depth",
+    "Camera Semantic": "imageType_Semantic", "Camera Instance": "imageType_Instance", "Camera H264": "imageType_H264",
+    "Camera Bounding Box 2D": "bBOX_2D", "Camera Bounding Box 3D": "bBOX_3D",
+}
+
+
 class ViewArea:
     def __init__(self, call: Callable[..., Dict[str, Any]], is_connected: Callable[[], bool],
                  get_mode: Callable[[], str] = lambda: "") -> None:
@@ -609,6 +617,8 @@ class ViewArea:
         def worker() -> None:
             try:
                 self._call("UpdateNetwork", name=stream.name, set_active=True, active=active)
+                if active:
+                    self._enable_camera_output(stream)
             except Exception as exc:
                 msg = ("편집 모드에서만 바꿀 수 있습니다" if "WRONG_MODE" in str(exc) else str(exc))
                 ui_queue.post(lambda m=msg: log_store.warn("보기", f"{stream.name} {word} 실패: {m}"))
@@ -617,6 +627,22 @@ class ViewArea:
             ui_queue.post(self.refresh_sources)   # the list shows the simulator's state either way
             ui_queue.post(self._toggle_done)
         threading.Thread(target=worker, daemon=True).start()
+
+    def _enable_camera_output(self, stream: Stream) -> None:
+        """An interface on does nothing while its camera does not make that output: switch the camera's
+        output on too (off is left alone; another interface can use the same output)."""
+        key = CAMERA_OUTPUT_KEY.get(stream_types.RENAMED.get(stream.template, stream.template))
+        if not key:
+            return
+        for cam in stream.entities:
+            try:
+                cfg = self._call("GetEntitySettings", entity_id=cam).get("sensor_config") or {}
+                if json.loads(cfg.get("settings_json") or "{}").get(key, True):
+                    continue
+                self._call("SetEntitySettings", entity_id=cam, sensor_config={"settings_json": json.dumps({key: True})})
+                ui_queue.post(lambda c=cam: log_store.info("보기", f"{c} 출력 켬: {key}"))
+            except Exception as exc:
+                ui_queue.post(lambda c=cam, e=exc: log_store.warn("보기", f"{c} 출력 {key} 켜기 실패: {e}"))
 
     def _toggle_done(self) -> None:
         self._toggling = False
