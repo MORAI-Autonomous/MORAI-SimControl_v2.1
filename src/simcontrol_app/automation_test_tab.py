@@ -1,0 +1,291 @@
+"""Automation Test tab: runs automation/run_all.py (pytest suites against the simulator) and shows the results.
+
+Every area of automation/suites can run on its own, or all of them at once (the quick profile). The run is
+a separate process, so a stuck test never freezes the app and 중지 can end it. Results come from pytest's
+verbose lines as they print; the HTML report of the run opens from here.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+import dearpygui.dearpygui as dpg
+
+from simcontrol_app import log_store
+from utils import ui_queue
+
+C_TEXT = (231, 232, 238)
+C_MUTED = (160, 162, 175)
+C_FAINT = (120, 122, 135)
+C_PASS = (80, 200, 120)
+C_FAIL = (235, 90, 90)
+C_WARN = (240, 170, 60)
+
+AUTOMATION_DIR = Path(__file__).resolve().parents[2] / "automation"
+SWEEP = "sweep"
+# pytest -v line: suites/<area>/test_x.py::test_name[param] PASSED   [ 12%]
+RESULT_RE = re.compile(r"^suites/([^/]+)/(\S+?)::(\S+)\s+(PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)")
+LOG_LINES = 400
+
+
+@dataclass
+class Area:
+    key: str                 # folder under suites/
+    label: str
+    count: int
+    passed: int = 0
+    failed: int = 0
+    skipped: int = 0
+    seconds: float = 0.0
+    state: str = ""          # "", 대기, 실행 중, 완료, 중지
+    failures: List[str] = field(default_factory=list)
+
+
+def load_areas(root: Path = AUTOMATION_DIR) -> List[Area]:
+    """Areas from suites/ with labels and counts from TESTS.md (made by gen_test_list.py)."""
+    labels: Dict[str, tuple] = {}
+    tests_md = root / "TESTS.md"
+    if tests_md.exists():
+        for line in tests_md.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"\|\s*\[(.+?)\]\(#area-[^)]+\)\s*\|\s*`suites/([^/`]+)/`\s*\|\s*(\d+)", line)
+            if m:
+                labels[m.group(2)] = (m.group(1), int(m.group(3)))
+    out = []
+    suites = root / "suites"
+    for d in sorted(p for p in suites.iterdir() if p.is_dir() and not p.name.startswith("__")) if suites.exists() else []:
+        label, count = labels.get(d.name, (d.name, 0))
+        if not count:
+            count = sum(f.read_text(encoding="utf-8", errors="ignore").count("\ndef test_")
+                        for f in d.glob("test_*.py"))
+        out.append(Area(d.name, label, count))
+    # Sweeps take hours: last, and not in 전체 실행
+    out.sort(key=lambda a: a.key == SWEEP)
+    return out
+
+
+class AutomationTestTab:
+    def __init__(self, get_target: Callable[[], tuple]) -> None:
+        self._get_target = get_target   # -> (host, port) of the connected simulator
+        self.areas = load_areas()
+        self._proc: Optional[subprocess.Popen] = None
+        self._results_dir: Optional[Path] = None
+        self._log: List[str] = []
+        self._started = 0.0
+        self._running_keys: List[str] = []
+        self._stopped = False
+        self._abort = ""         # pytest's "! ... !" line when the run could not start (no simulator, ...)
+
+    # ---- build ----------------------------------------------------------------
+
+    def build(self, parent) -> None:
+        with dpg.group(parent=parent, tag="at_body", show=False):
+            with dpg.group(horizontal=True):
+                dpg.add_button(tag="at_btn_all", label="▶ 전체 실행", width=140, height=34,
+                               callback=lambda: self.run([a.key for a in self.areas if a.key != SWEEP]))
+                dpg.bind_item_theme("at_btn_all", "th_primary")
+                dpg.add_button(label="선택 실행", height=34, callback=self._run_selected)
+                dpg.add_button(tag="at_btn_stop", label="중지", height=34, enabled=False, callback=self.stop)
+                dpg.add_spacer(width=16)
+                dpg.add_checkbox(tag="at_keep_open", label="지금 열린 Suite 로 실행 (--keep-open)")
+                dpg.add_spacer(width=16)
+                dpg.add_button(tag="at_btn_report", label="리포트 열기", enabled=False, callback=self._open_report)
+                dpg.add_button(tag="at_btn_folder", label="결과 폴더", enabled=False, callback=self._open_folder)
+            dpg.add_text("테스트는 시뮬레이터 상태를 바꿉니다: 테스트용 Suite 를 열고(지금 Suite 는 닫힘), 시간 모드·"
+                         "편집/재생을 바꾸며, 맵 열기 테스트는 맵도 바꿉니다. 바꾼 모드는 끝날 때 되돌립니다.",
+                         color=C_WARN, wrap=0)
+            dpg.add_text("", tag="at_summary", color=C_TEXT)
+            with dpg.table(tag="at_table", header_row=True, resizable=True, policy=dpg.mvTable_SizingStretchProp,
+                           borders_innerH=True, row_background=True, height=420, scrollY=True):
+                dpg.add_table_column(label="", width_fixed=True, init_width_or_weight=28)
+                dpg.add_table_column(label="영역", init_width_or_weight=4.0)
+                dpg.add_table_column(label="폴더", init_width_or_weight=1.6)
+                dpg.add_table_column(label="테스트", init_width_or_weight=0.7)
+                dpg.add_table_column(label="결과", init_width_or_weight=2.2)
+                dpg.add_table_column(label="시간", init_width_or_weight=0.8)
+                dpg.add_table_column(label="", width_fixed=True, init_width_or_weight=70)
+                for a in self.areas:
+                    with dpg.table_row():
+                        dpg.add_checkbox(tag=f"at_chk_{a.key}", default_value=a.key != SWEEP)
+                        dpg.add_text(a.label + ("  (전수 조사 · 오래 걸림)" if a.key == SWEEP else ""))
+                        dpg.add_text(a.key, color=C_FAINT)
+                        dpg.add_text(str(a.count), color=C_MUTED)
+                        dpg.add_text("", tag=f"at_res_{a.key}")
+                        dpg.add_text("", tag=f"at_time_{a.key}", color=C_MUTED)
+                        dpg.add_button(label="실행", tag=f"at_run_{a.key}", width=-1,
+                                       callback=lambda s, ap, u: self.run([u]), user_data=a.key)
+            dpg.add_text("실패", color=C_MUTED)
+            dpg.add_input_text(tag="at_failures", multiline=True, readonly=True, width=-1, height=120)
+            dpg.add_text("실행 로그", color=C_MUTED)
+            dpg.add_input_text(tag="at_log", multiline=True, readonly=True, width=-1, height=-1)
+
+    def show(self, visible: bool) -> None:
+        dpg.configure_item("at_body", show=visible)
+
+    # ---- run ------------------------------------------------------------------
+
+    def _run_selected(self) -> None:
+        keys = [a.key for a in self.areas if dpg.get_value(f"at_chk_{a.key}")]
+        if keys:
+            self.run(keys)
+
+    def run(self, keys: List[str]) -> None:
+        if self._proc is not None:
+            return
+        host, port = self._get_target()
+        sweep = keys == [SWEEP]
+        keys = [k for k in keys if k != SWEEP] or keys
+        args = [sys.executable, "-u", str(AUTOMATION_DIR / "run_all.py"), SWEEP if sweep else "quick"]
+        args += [f"suites/{k}" for k in keys]
+        args += ["-v", "--host", str(host), "--port", str(port)]
+        if dpg.get_value("at_keep_open"):
+            args.append("--keep-open")
+        for a in self.areas:
+            if a.key in keys:
+                a.passed = a.failed = a.skipped = 0
+                a.seconds, a.state, a.failures = 0.0, "대기", []
+        self._running_keys = keys
+        self._stopped, self._abort = False, ""
+        self._log = [" ".join(args[1:])]
+        self._results_dir = None
+        self._started = time.time()
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+        try:
+            self._proc = subprocess.Popen(args, cwd=str(AUTOMATION_DIR), stdout=subprocess.PIPE,
+                                          stderr=subprocess.STDOUT, env=env, text=True, encoding="utf-8",
+                                          errors="replace", bufsize=1)
+        except OSError as e:
+            log_store.error("Automation Test", f"실행 실패: {e}")
+            return
+        log_store.info("Automation Test", f"시작: {', '.join(keys)} · {host}:{port}")
+        self._set_running(True)
+        threading.Thread(target=self._read, args=(self._proc,), daemon=True).start()
+
+    def stop(self) -> None:
+        if self._proc is not None:
+            self._stopped = True
+            self._proc.terminate()
+            self._log.append("— 중지 —")
+
+    def _read(self, proc: subprocess.Popen) -> None:
+        last = time.time()
+        for line in proc.stdout:
+            line = line.rstrip()
+            now = time.time()
+            ui_queue.post(lambda l=line, dt=now - last: self._on_line(l, dt))
+            last = now
+        code = proc.wait()
+        ui_queue.post(lambda: self._finish(code))
+
+    def _on_line(self, line: str, dt: float) -> None:
+        self._log.append(line)
+        del self._log[:-LOG_LINES]
+        if line.startswith("! ") and line.endswith(" !"):
+            self._abort = line.strip("! ").strip()
+        if line.startswith("results: "):
+            self._results_dir = Path(line[len("results: "):].strip())
+        m = RESULT_RE.match(line)
+        if m:
+            key, test, outcome = m.group(1), m.group(3), m.group(4)
+            area = next((a for a in self.areas if a.key == key), None)
+            if area is not None:
+                for a in self.areas:   # areas run in order: the ones before this are done
+                    if a.state == "실행 중" and a is not area:
+                        a.state = "완료"
+                area.state = "실행 중"
+                area.seconds += dt
+                if outcome in ("PASSED", "XPASS", "XFAIL"):
+                    area.passed += 1
+                elif outcome == "SKIPPED":
+                    area.skipped += 1
+                else:
+                    area.failed += 1
+                    area.failures.append(f"{key}/{m.group(2)}::{test}")
+                self._paint(area)
+        dpg.set_value("at_log", "\n".join(self._log))
+        self._paint_summary()
+
+    def _finish(self, code: int) -> None:
+        stopped = self._stopped
+        self._proc = None
+        for a in self.areas:
+            if a.key in self._running_keys:
+                if a.state == "실행 중" or (a.state == "대기" and (a.passed or a.failed or a.skipped)):
+                    a.state = "중지" if stopped else "완료"
+                elif a.state == "대기":
+                    a.state = "중지" if stopped else ("실행 안 됨" if self._abort or code not in (0, 1) else "완료")
+                self._paint(a)
+        self._set_running(False)
+        self._paint_summary(final=True)
+        if self._abort:
+            dpg.set_value("at_summary", f"실행 안 됨: {self._abort}")
+            dpg.configure_item("at_summary", color=C_FAIL)
+        total_fail = sum(a.failed for a in self.areas if a.key in self._running_keys)
+        (log_store.info if total_fail == 0 and not stopped else log_store.warn)(
+            "Automation Test", dpg.get_value("at_summary"))
+
+    # ---- view -----------------------------------------------------------------
+
+    def _paint(self, a: Area) -> None:
+        parts = []
+        if a.passed:
+            parts.append(f"통과 {a.passed}")
+        if a.failed:
+            parts.append(f"실패 {a.failed}")
+        if a.skipped:
+            parts.append(f"건너뜀 {a.skipped}")
+        text = " · ".join(parts) or a.state
+        if a.state == "실행 중":
+            text += "  (실행 중)"
+        elif a.state == "중지":
+            text += "  (중지)"
+        colour = C_FAIL if a.failed or a.state == "실행 안 됨" else (C_PASS if a.passed and a.state == "완료" else C_MUTED)
+        dpg.set_value(f"at_res_{a.key}", text)
+        dpg.configure_item(f"at_res_{a.key}", color=colour)
+        dpg.set_value(f"at_time_{a.key}", f"{a.seconds:.0f} s" if a.seconds else "")
+        fails = [f for x in self.areas for f in x.failures]
+        dpg.set_value("at_failures", "\n".join(fails) if fails else "")
+
+    def _paint_summary(self, final: bool = False) -> None:
+        run = [a for a in self.areas if a.key in self._running_keys]
+        p, f, s = (sum(a.passed for a in run), sum(a.failed for a in run), sum(a.skipped for a in run))
+        elapsed = time.time() - self._started if self._started else 0
+        head = "결과" if final else "실행 중"
+        dpg.set_value("at_summary", f"{head}: 통과 {p} · 실패 {f} · 건너뜀 {s} · {elapsed:.0f} s")
+        dpg.configure_item("at_summary", color=C_FAIL if f else (C_PASS if final else C_TEXT))
+
+    def _set_running(self, running: bool) -> None:
+        dpg.configure_item("at_btn_all", enabled=not running)
+        dpg.configure_item("at_btn_stop", enabled=running)
+        for a in self.areas:
+            dpg.configure_item(f"at_run_{a.key}", enabled=not running)
+        has = self._results_dir is not None
+        dpg.configure_item("at_btn_report", enabled=has and not running)
+        dpg.configure_item("at_btn_folder", enabled=has)
+
+    def _open_report(self) -> None:
+        if self._results_dir is not None:
+            self._open(self._results_dir / "report.html")
+
+    def _open_folder(self) -> None:
+        if self._results_dir is not None:
+            self._open(self._results_dir)
+
+    @staticmethod
+    def _open(path: Path) -> None:
+        if not path.exists():
+            log_store.warn("Automation Test", f"없음: {path}")
+            return
+        if sys.platform.startswith("win"):
+            os.startfile(str(path))  # noqa: S606 - local file only
+        else:
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
+
+    def shutdown(self) -> None:
+        self.stop()

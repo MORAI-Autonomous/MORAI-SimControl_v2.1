@@ -64,7 +64,7 @@ AREAS = [
     ("send", "보내기", "차량 제어·객체 배치"),
     ("replay", "재현", "파일·궤적 재생"),
     ("examples", "예제", "경로 추종 등 예제 실행"),
-    ("automation", "Automation", "API 를 골라 직접 호출"),
+    ("automation", "Automation API", "API 호출·자동 테스트"),
 ]
 
 STATE_LABELS = {
@@ -622,6 +622,7 @@ class SimControlApp:
         self.view_area.stop_all()
         self.send_area.shutdown()
         self.examples_area.shutdown()
+        self.automation_area.tests.shutdown()
         self.replay_area.shutdown()
         self.recorder.stop()
         self.stepper.shutdown()

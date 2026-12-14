@@ -16,6 +16,7 @@ import dearpygui.dearpygui as dpg
 from google.protobuf import descriptor as pb_descriptor
 
 from simcontrol_app import log_store
+from simcontrol_app.automation_test_tab import AutomationTestTab
 from utils import ui_queue
 
 C_TEXT = (231, 232, 238)
@@ -135,11 +136,35 @@ class AutomationArea:
         self.split = 0.5                     # request share of the request + response width
         self._size = (0, 0)
         self._pending: Optional[Dict[str, Any]] = None  # saved state waiting for the API list
+        self.tab = "call"
+        self.tests = AutomationTestTab(self._target)
 
     # ---- build ----------------------------------------------------------------
 
+    def _target(self) -> tuple:
+        client = self._get_client()
+        if client is not None:
+            return client.host, client.port
+        return dpg.get_value("in_host") if dpg.does_item_exist("in_host") else "127.0.0.1", \
+            dpg.get_value("in_port") if dpg.does_item_exist("in_port") else 20000
+
+    def _set_tab(self, key: str) -> None:
+        self.tab = key
+        dpg.configure_item("au_call_body", show=key == "call")
+        self.tests.show(key == "test")
+        for k in ("call", "test"):
+            dpg.bind_item_theme(f"au_tab_{k}", "th_selected" if k == key else 0)
+
     def build(self, parent: int | str) -> None:
         with dpg.group(parent=parent, horizontal=True):
+            dpg.add_button(tag="au_tab_call", label="API 호출", callback=lambda: self._set_tab("call"))
+            dpg.add_button(tag="au_tab_test", label="Automation Test", callback=lambda: self._set_tab("test"))
+        self._build_call(parent)
+        self.tests.build(parent)
+        self._set_tab(self.tab)
+
+    def _build_call(self, parent: int | str) -> None:
+        with dpg.group(parent=parent, horizontal=True, tag="au_call_body"):
             with dpg.child_window(tag="au_left", width=LIST_W, border=True):
                 dpg.add_input_text(tag="au_search", hint="API 검색", width=-1, callback=lambda: self._fill_list())
                 dpg.add_text("", tag="au_count", color=C_FAINT)
@@ -183,6 +208,7 @@ class AutomationArea:
                 dpg.bind_item_font(tag, self.mono_font)
 
     def set_size(self, width: int, height: int) -> None:
+        height -= 32  # tab buttons
         self._size = (width, height)
         for tag in ("au_left", "au_mid", "au_right", "au_split"):
             dpg.configure_item(tag, height=height)
@@ -280,6 +306,7 @@ class AutomationArea:
             "resp_search": dpg.get_value("au_resp_search"),
             "mode": dpg.get_value("au_resp_mode"),
             "split": round(self.split, 3),
+            "tab": self.tab,
             # Requests only: responses can be megabytes (images)
             "history": [{"op": c.op, "request": c.request, "ok": c.ok, "ms": c.ms, "at": c.at}
                         for c in self.history[:20]],
@@ -290,6 +317,7 @@ class AutomationArea:
         if not state:
             return
         self.split = float(state.get("split", 0.5))
+        self._set_tab(state.get("tab", "call"))
         self._apply_split()
         dpg.set_value("au_search", state.get("search", ""))
         dpg.set_value("au_resp_search", state.get("resp_search", ""))
