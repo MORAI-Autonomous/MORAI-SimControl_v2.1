@@ -107,6 +107,7 @@ class SegmentationStream:
 
 BOX_3D_EDGES = ((0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7))
 BOX_BG = (24, 24, 28)
+LABEL_BGR = (60, 255, 90)  # neon green
 
 
 def packed_bgr(value: int) -> tuple:
@@ -120,14 +121,15 @@ def packed_bgr(value: int) -> tuple:
     return (int(b * k), int(g * k), int(r * k))
 
 
-def _label(canvas: np.ndarray, text: str, x: int, y: int, colour: tuple) -> None:
-    """Box label just above (x, y): the text only, with a thin dark edge so it reads on an image too."""
-    scale = max(0.4, canvas.shape[0] / 900)
+def _label(canvas: np.ndarray, text: str, x: int, y: int) -> None:
+    """Box label just above (x, y): neon-green text, like a name tag in a game, with a one-pixel shadow
+    so it reads on a bright image without a plate behind it."""
+    scale = max(0.45, canvas.shape[0] / 960)
     (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
-    y = max(th + 2, y - 4)
+    y = max(th + 2, y - 5)
     x = min(max(0, x), canvas.shape[1] - tw - 2)
-    cv2.putText(canvas, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 3, cv2.LINE_AA)
-    cv2.putText(canvas, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, colour, 1, cv2.LINE_AA)
+    cv2.putText(canvas, text, (x + 1, y + 1), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 1, cv2.LINE_AA)
+    cv2.putText(canvas, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, LABEL_BGR, 1, cv2.LINE_AA)
 
 
 class BBoxStream:
@@ -220,7 +222,7 @@ class BBoxStream:
                     continue
                 for a, b in BOX_3D_EDGES:
                     cv2.line(canvas, pts[a], pts[b], colour, thick, cv2.LINE_AA)
-                _label(canvas, self.box_text(i, r), min(p[0] for p in pts), min(p[1] for p in pts), colour)
+                _label(canvas, self.box_text(i, r), min(p[0] for p in pts), min(p[1] for p in pts))
             else:
                 try:
                     x0, y0 = int(round(r["bounding_box_2d.min.x"])), int(round(r["bounding_box_2d.min.y"]))
@@ -230,7 +232,7 @@ class BBoxStream:
                 if x1 <= x0 or y1 <= y0:
                     continue
                 cv2.rectangle(canvas, (x0, y0), (x1, y1), colour, thick)
-                _label(canvas, self.box_text(i, r), x0, y0, colour)
+                _label(canvas, self.box_text(i, r), x0, y0)
             drawn += 1
         return drawn
 
