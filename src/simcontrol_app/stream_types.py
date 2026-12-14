@@ -44,6 +44,13 @@ LABELS = {RGB: "카메라 Compressed", RGB_RAW: "카메라 RGB Raw", H264: "카�
           BBOX_3D: "카메라 BBox 3D", LIDAR: "LiDAR", RADAR_OBJECTS: "레이더 객체", RADAR_DETECTIONS: "레이더 검출",
           MESSAGE: "메시지", UNKNOWN: "템플릿 없음"}
 
+# The camera settings_json key that turns on the output a stream type reads; a camera with it off sends
+# nothing for that field (GetEntitySettings tells which)
+OUTPUT_KEYS = {RGB: "imageType_Compressed", RGB_RAW: "imageType_Rgb", H264: "imageType_H264",
+               DEPTH: "imageType_Depth", SEMANTIC: "imageType_Semantic", INSTANCE: "imageType_Instance"}
+OUTPUT_NAMES = {RGB: "Compressed", RGB_RAW: "RGB", H264: "H.264", DEPTH: "Depth", SEMANTIC: "Semantic",
+                INSTANCE: "Instance"}
+
 _lock = threading.Lock()
 _by_name: Optional[Dict[str, str]] = None
 _kinds: Dict[str, str] = {}

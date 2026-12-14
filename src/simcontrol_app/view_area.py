@@ -7,6 +7,7 @@ listed but cannot be added yet.
 """
 
 import os
+import json
 import threading
 import time
 from collections import deque
@@ -29,6 +30,7 @@ from utils.project_paths import ROOT_DIR
 from utils.template_paths import resolve_template_path
 
 MAX_VIEWS = 9
+OUTPUT_CHECK_SEC = 3.0  # a camera view quiet this long asks whether its output is on
 # Layout buttons: key, label, columns and how many views the grid shows ("1" shows the selected one)
 LAYOUTS = (("1", "1", 1, 1), ("1x2", "1|1", 2, 2), ("2x2", "2×2", 2, 4), ("3x2", "3×2", 3, 6), ("3x3", "3×3", 3, 9))
 GRID_ROWS = 3
@@ -152,6 +154,8 @@ class View:
     vtype: str = ""
     ctype: str = ""
     chart_hidden: bool = True  # charts start hidden; the header button shows them
+    output_off: str = ""  # "Camera_1 RGB" when the camera's output for this stream is off
+    output_checked: float = 0.0
 
     def tag(self, suffix: str) -> str:
         return f"view{self.index}_{suffix}"
@@ -921,7 +925,15 @@ class ViewArea:
             with view.lock:
                 arrivals = list(view.arrivals)
             stats = interval_stats(arrivals, view.stream.hz)
-            if not stats or "rate" not in stats:
+            quiet = not stats or "rate" not in stats or stats.get("age", 0.0) > OUTPUT_CHECK_SEC
+            if quiet:
+                self._check_output(view, now)
+            elif view.output_off:
+                view.output_off = ""
+            if view.output_off and quiet:
+                dpg.set_value(view.tag("rate"), "출력 꺼짐")
+                dpg.configure_item(view.tag("dot"), color=C_WARN)
+            elif not stats or "rate" not in stats:
                 color = C_WARN if arrivals else C_FAINT
                 dpg.set_value(view.tag("rate"), "수신 없음" if arrivals else "대기")
                 dpg.configure_item(view.tag("dot"), color=color)
@@ -934,6 +946,38 @@ class ViewArea:
             if view.index == self.selected:
                 self._fill_inspector(view, stats)
 
+    def _check_output(self, view: View, now: float) -> None:
+        """A quiet camera view asks the camera whether its output for this stream is on (GetEntitySettings).
+
+        Runs in the background at most every OUTPUT_CHECK_SEC; only reads, never turns an output on.
+        """
+        key = stream_types.OUTPUT_KEYS.get(view.stream.stype)
+        if not key or not view.stream.entities or not self._is_connected():
+            return
+        if now - view.output_checked < OUTPUT_CHECK_SEC:
+            return
+        view.output_checked = now
+
+        def work() -> None:
+            off = []
+            for cam in view.stream.entities:
+                try:
+                    cfg = self._call("GetEntitySettings", entity_id=cam).get("sensor_config") or {}
+                    settings = json.loads(cfg.get("settings_json") or "{}")
+                except Exception:
+                    continue  # not a camera or not answered: no hint
+                if key in settings and not settings[key]:
+                    off.append(cam)
+            text = ", ".join(off) + f" {stream_types.OUTPUT_NAMES[view.stream.stype]}" if off else ""
+
+            def show() -> None:
+                if text and not view.output_off:
+                    log_store.warn("보기", f"{view.stream.name}: 카메라 {text} 출력이 꺼져 있습니다 "
+                                         f"(시뮬레이터 센서 속성 Image Data Type 에서 켜기)")
+                view.output_off = text
+            ui_queue.post(show)
+        threading.Thread(target=work, daemon=True).start()
+
     def _fill_inspector(self, view: View, stats: Dict[str, Any]) -> None:
         st = view.stream
         dpg.set_value("va_ins_title", f"검사: {st.name}")
@@ -943,8 +987,9 @@ class ViewArea:
         if st.is_image:
             labels = INFO_ROWS
             source = " · 시뮬레이터" if stream_types.from_simulator(st.template) else " · 로컬"
+            note = f"{view.output_off} 출력 꺼짐" if view.output_off else (view.extra or "-")
             info = [stream_types.LABELS.get(st.stype, st.template) + source, view.src_size, rate, target, f"UDP {st.port}",
-                    f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", view.extra or "-"]
+                    f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", note]
         else:
             labels = ["템플릿", "필드", "수신 주기", "목표 주기", "포트", "받은 메시지", "마지막 수신", "메시지 크기"]
             size = f"{view.msg_bytes} B" + (f" · 해석 실패 {view.bad}" if view.bad else "")
