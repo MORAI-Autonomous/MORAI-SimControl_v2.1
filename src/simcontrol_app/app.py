@@ -714,6 +714,7 @@ class SimControlApp:
         self.send_area.place.on_status(status)
         self.examples_area.on_status(status)
         self.replay_area.on_status(status)
+        self.view_area.on_status(status)
         dpg.set_value("tb_time", self._time_text(tm, self._smoothed_fps(tm)))
         self.stepper.on_status(status, tm)
         self._show_stepper()

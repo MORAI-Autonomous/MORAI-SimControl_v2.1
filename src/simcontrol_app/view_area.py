@@ -194,6 +194,7 @@ class ViewArea:
         self.selected: Optional[int] = None
         self._last_inspect = 0.0
         self.width = 900
+        self.sim_state = ""  # scenario state from the app's status poll ("" until the first one)
 
     # ---- build --------------------------------------------------------------
 
@@ -926,11 +927,16 @@ class ViewArea:
                 arrivals = list(view.arrivals)
             stats = interval_stats(arrivals, view.stream.hz)
             quiet = not stats or "rate" not in stats or stats.get("age", 0.0) > OUTPUT_CHECK_SEC
-            if quiet:
+            halted = self._sim_paused_label()
+            if quiet and not halted:
                 self._check_output(view, now)
             elif view.output_off:
                 view.output_off = ""
-            if view.output_off and quiet:
+            if halted and quiet:
+                # Not sending because the scenario is not playing: say so instead of "수신 없음"
+                dpg.set_value(view.tag("rate"), halted)
+                dpg.configure_item(view.tag("dot"), color=C_FAINT)
+            elif view.output_off and quiet:
                 dpg.set_value(view.tag("rate"), "출력 꺼짐")
                 dpg.configure_item(view.tag("dot"), color=C_WARN)
             elif not stats or "rate" not in stats:
@@ -945,6 +951,14 @@ class ViewArea:
                 self._update_chart(view, stats)
             if view.index == self.selected:
                 self._fill_inspector(view, stats)
+
+    def on_status(self, status: Dict[str, Any]) -> None:
+        self.sim_state = status.get("state", "")
+
+    def _sim_paused_label(self) -> str:
+        """Why every stream is quiet when the scenario is not running ("" while it is)."""
+        return {"SCENARIO_STATE_PAUSED": "일시 정지", "SCENARIO_STATE_STOPPED": "시나리오 정지",
+                "SCENARIO_STATE_COMPLETED": "시나리오 완료"}.get(self.sim_state, "")
 
     def _check_output(self, view: View, now: float) -> None:
         """A quiet camera view asks the camera whether its output for this stream is on (GetEntitySettings).
