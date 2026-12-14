@@ -156,6 +156,7 @@ class View:
     chart_hidden: bool = True  # charts start hidden; the header button shows them
     output_off: str = ""  # "Camera_1 RGB" when the camera's output for this stream is off
     output_checked: float = 0.0
+    opened: float = field(default_factory=time.monotonic)
     no_signal: str = ""  # sub-line of the NO SIGNAL picture now shown in place of the frame ("" = frames)
 
     def tag(self, suffix: str) -> str:
@@ -195,7 +196,7 @@ class ViewArea:
         self.selected: Optional[int] = None
         self._last_inspect = 0.0
         self.width = 900
-        self.sim_state = ""  # scenario state from the app's status poll ("" until the first one)
+ # scenario state from the app's status poll ("" until the first one)
 
     # ---- build --------------------------------------------------------------
 
@@ -945,15 +946,16 @@ class ViewArea:
             with view.lock:
                 arrivals = list(view.arrivals)
             stats = interval_stats(arrivals, view.stream.hz)
-            quiet = not stats or "rate" not in stats or stats.get("age", 0.0) > OUTPUT_CHECK_SEC
-            halted = self._sim_paused_label()
-            if quiet and not halted:
+            # The view's state is about the data only: a rate while it flows, otherwise "신호 없음" with a
+            # NO SIGNAL card (scenario play/stop is the top bar's). Quiet means nothing for OUTPUT_CHECK_SEC,
+            # counted from the view's opening when nothing came yet.
+            last = arrivals[-1] if arrivals else view.opened
+            quiet = now - last > OUTPUT_CHECK_SEC
+            if quiet:
                 self._check_output(view, now)
             elif view.output_off:
                 view.output_off = ""
-            # A stream that stopped while the scenario plays: drop the last frame for a NO SIGNAL picture, so
-            # a dead stream does not pass for a live one
-            lost = quiet and not halted and bool(arrivals) and view.stream.is_image and not view.frozen
+            lost = quiet and view.stream.is_image and not view.frozen
             sub = (f"{view.output_off} output off" if view.output_off else "no data received") if lost else ""
             if sub != view.no_signal:
                 view.no_signal = sub
@@ -961,17 +963,12 @@ class ViewArea:
                     self._post_no_signal(view)
                 elif view.last_frame is not None:
                     self._post_frame(view, view.last_frame)
-            if halted and quiet:
-                # Not sending because the scenario is not playing: say so instead of "수신 없음"
-                dpg.set_value(view.tag("rate"), halted)
-                dpg.configure_item(view.tag("dot"), color=C_FAINT)
-            elif view.output_off and quiet:
-                dpg.set_value(view.tag("rate"), "출력 꺼짐")
+            if quiet:
+                dpg.set_value(view.tag("rate"), "신호 없음")
                 dpg.configure_item(view.tag("dot"), color=C_WARN)
             elif not stats or "rate" not in stats:
-                color = C_WARN if arrivals else C_FAINT
-                dpg.set_value(view.tag("rate"), "수신 없음" if arrivals else "대기")
-                dpg.configure_item(view.tag("dot"), color=color)
+                dpg.set_value(view.tag("rate"), "대기")
+                dpg.configure_item(view.tag("dot"), color=C_FAINT)
             else:
                 late = stats.get("late", 0)
                 dpg.set_value(view.tag("rate"), f"{stats['rate']:.1f} Hz" + (" · 정지" if view.frozen else ""))
@@ -980,14 +977,6 @@ class ViewArea:
                 self._update_chart(view, stats)
             if view.index == self.selected:
                 self._fill_inspector(view, stats)
-
-    def on_status(self, status: Dict[str, Any]) -> None:
-        self.sim_state = status.get("state", "")
-
-    def _sim_paused_label(self) -> str:
-        """Why every stream is quiet when the scenario is not running ("" while it is)."""
-        return {"SCENARIO_STATE_PAUSED": "일시 정지", "SCENARIO_STATE_STOPPED": "시나리오 정지",
-                "SCENARIO_STATE_COMPLETED": "시나리오 완료"}.get(self.sim_state, "")
 
     def _check_output(self, view: View, now: float) -> None:
         """A quiet camera view asks the camera whether its output for this stream is on (GetEntitySettings).
