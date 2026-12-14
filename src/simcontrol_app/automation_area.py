@@ -160,7 +160,7 @@ class AutomationArea:
                     dpg.add_button(label="Python 코드 복사", height=32, callback=self._copy_python)
                 dpg.add_text("", tag="au_req_note", color=C_FAINT)
             # Drag this bar to share the width between request and response
-            dpg.add_button(tag="au_split", label="", width=6)
+            dpg.add_button(tag="au_split", label="", width=8)
             with dpg.tooltip("au_split"):
                 dpg.add_text("끌어서 요청 / 응답 너비 조절")
             with dpg.child_window(tag="au_right", border=True):
@@ -196,9 +196,10 @@ class AutomationArea:
         dpg.configure_item("au_right", width=both - mid)
 
     def _drag_split(self) -> None:
+        # By how far the mouse moved since the press (child windows report no screen rectangle)
         both = max(600, self._size[0] - LIST_W - 40)
-        x = dpg.get_mouse_pos(local=False)[0] - dpg.get_item_rect_min("au_mid")[0]
-        split = min(0.8, max(0.2, x / both))
+        x0, split0 = self._drag_from
+        split = min(0.8, max(0.2, split0 + (dpg.get_mouse_pos(local=False)[0] - x0) / both))
         if abs(split - self.split) > 0.002:
             self.split = split
             self._apply_split()
@@ -214,7 +215,14 @@ class AutomationArea:
             self._apply_pending()
         if getattr(self, "_scroll_pending", False):
             self._scroll_to_hit()
-        if dpg.is_item_active("au_split"):
+        # The bar's own press is not reliable in the main loop: track the mouse instead
+        down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
+        if down and not getattr(self, "_dragging", False) and dpg.is_item_hovered("au_split"):
+            self._dragging = True
+            self._drag_from = (dpg.get_mouse_pos(local=False)[0], self.split)
+        elif not down:
+            self._dragging = False
+        if getattr(self, "_dragging", False):
             self._drag_split()
 
     # ---- list -----------------------------------------------------------------
