@@ -27,6 +27,7 @@ from simcontrol_app import user_state
 from simcontrol_app.view_area import ViewArea
 from simcontrol_app.send_area import SendArea
 from simcontrol_app.examples_area import ExamplesArea
+from simcontrol_app.automation_area import AutomationArea
 from simcontrol_app.replay_area import ReplayArea
 from simcontrol_app.sim_settings import SimSettingsWindow
 from simcontrol_app.recorder import Recorder
@@ -63,6 +64,7 @@ AREAS = [
     ("send", "보내기", "차량 제어·객체 배치"),
     ("replay", "재현", "파일·궤적 재생"),
     ("examples", "예제", "경로 추종 등 예제 실행"),
+    ("automation", "Automation", "API 를 골라 직접 호출"),
 ]
 
 STATE_LABELS = {
@@ -276,6 +278,7 @@ class SimControlApp:
         self.send_area = SendArea(self.link.call, lambda: self.link.connected,
                                   lambda: dpg.get_value("in_host").strip(), self.view_area.message_on_port)
         self.examples_area = ExamplesArea(self.link.call, lambda: self.link.connected)
+        self.automation_area = AutomationArea(self.link.call, lambda: self.link.client)
         self.replay_area = ReplayArea(self.link.call, lambda: self.link.connected)
         self.sim_settings = SimSettingsWindow(self.link.call, lambda: self.link.connected)
         self.stepper = stepper_mod.Stepper(lambda: (dpg.get_value("in_host").strip(), int(dpg.get_value("in_port"))))
@@ -520,6 +523,9 @@ class SimControlApp:
                         if key == "examples":
                             self.examples_area.build(f"area_{key}")
                             continue
+                        if key == "automation":
+                            self.automation_area.build(f"area_{key}")
+                            continue
                         dpg.add_text(label)
                         dpg.add_text(desc, color=C_MUTED)
                         dpg.add_text("(기존 기능을 이 영역으로 옮길 예정)", color=C_FAINT)
@@ -571,6 +577,7 @@ class SimControlApp:
         self.send_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         self.examples_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         self.replay_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
+        self.automation_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         dpg.configure_item("drawer", height=drawer_h - 8)
         dpg.configure_item("log_table", show=self.drawer_open)
 
@@ -978,6 +985,7 @@ class SimControlApp:
                 self.send_area.tick(self.area == "send")
                 self.examples_area.tick(self.area == "examples")
                 self.replay_area.tick(self.area == "replay")
+                self.automation_area.tick(self.area == "automation")
                 self.recorder.tick()
                 self._tick_rec_button()
                 if time.monotonic() - self._last_capture > 1.0 and not getattr(self, "_reset_done", False):
