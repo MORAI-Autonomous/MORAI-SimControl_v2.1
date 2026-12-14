@@ -239,7 +239,7 @@ class BBoxStream:
     @staticmethod
     def box_text(i: int, r: dict) -> str:
         """Box label: its number in the list chart (from 1) and its class colour code."""
-        return f"{i + 1} {int(r.get('class_id', 0)) & 0xFFFFFF:06X}"
+        return f"[{i + 1}] {int(r.get('class_id', 0)) & 0xFFFFFF:06X}"
 
     @staticmethod
     def _project(r: dict, cam: dict) -> Optional[list]:
