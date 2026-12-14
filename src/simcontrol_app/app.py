@@ -274,7 +274,8 @@ def _run_async(fn: Callable[[], Any], on_done: Callable[[Any], None],
 class SimControlApp:
     def __init__(self) -> None:
         self.link = SimLink()
-        self.view_area = ViewArea(self.link.call, lambda: self.link.connected)
+        self.view_area = ViewArea(self.link.call, lambda: self.link.connected,
+                                  lambda: self.status.get("mode", ""))
         self.send_area = SendArea(self.link.call, lambda: self.link.connected,
                                   lambda: dpg.get_value("in_host").strip(), self.view_area.message_on_port)
         self.examples_area = ExamplesArea(self.link.call, lambda: self.link.connected)

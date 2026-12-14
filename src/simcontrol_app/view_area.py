@@ -193,8 +193,10 @@ def interval_stats(arrivals: List[float], target_hz: int) -> Dict[str, Any]:
 
 
 class ViewArea:
-    def __init__(self, call: Callable[..., Dict[str, Any]], is_connected: Callable[[], bool]) -> None:
+    def __init__(self, call: Callable[..., Dict[str, Any]], is_connected: Callable[[], bool],
+                 get_mode: Callable[[], str] = lambda: "") -> None:
         self._call = call
+        self._get_mode = get_mode   # scenario mode from the app's status poll
         self._is_connected = is_connected
         self.streams: List[Stream] = []
         self.views: List[Optional[View]] = [None] * MAX_VIEWS
@@ -1088,6 +1090,11 @@ class ViewArea:
         if now - self._last_inspect < 0.5:
             return
         self._last_inspect = now
+        # The on/off buttons work in EDIT only: reload the list when the mode changes
+        mode = self._get_mode()
+        if mode != getattr(self, "_seen_mode", mode) and self.streams:
+            self.refresh_sources()
+        self._seen_mode = mode
         # Fill the sensor list on its own once connected
         if not self.streams and self._is_connected() and now - getattr(self, "_last_auto_src", 0.0) > 5.0:
             self._last_auto_src = now
