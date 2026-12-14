@@ -42,6 +42,7 @@ RUNNING_RE = re.compile(r"^suites/([^/]+)/(\S+?)::([^\s\[]+(?:\[[^\]]*\])?)")
 OUTCOME_RE = re.compile(r"(?:^|\s)(PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)(?:\s+\(.*\))?(?:\s*\[\s*\d+%\])?\s*$")
 C_ACCENT = (95, 155, 255)
 ROW_RUN = (40, 60, 100)
+ROW_HOVER = (50, 56, 72)
 
 
 @dataclass
@@ -130,9 +131,9 @@ class AutomationTestTab:
                 for a in self.areas:
                     with dpg.table_row(parent=self._row_table(f"at_row_{a.key}")):
                         dpg.add_checkbox(tag=f"at_chk_{a.key}", default_value=a.key != SWEEP)
-                        dpg.add_selectable(label=a.label + ("  (전수 조사 · 오래 걸림)" if a.key == SWEEP else ""),
-                                           tag=f"at_name_{a.key}",
-                                           callback=lambda s, ap, u: self._pick_area(u), user_data=a.key)
+                        # Plain text: the whole row is the click target and gets one hover highlight (tick)
+                        dpg.add_text(a.label + ("  (전수 조사 · 오래 걸림)" if a.key == SWEEP else ""),
+                                     tag=f"at_name_{a.key}")
                         dpg.add_text(a.key, color=C_FAINT)
                         dpg.add_text(str(a.count), color=C_MUTED)
                         dpg.add_text("", tag=f"at_state_{a.key}")
@@ -165,23 +166,41 @@ class AutomationTestTab:
         return tag
 
 
+    def _row_at_mouse(self) -> str:
+        """Area whose row is under the mouse (tables report no row rect: the row's cells tell)."""
+        if not dpg.is_item_shown("at_body") or not dpg.is_item_hovered("at_list"):
+            return ""
+        mx, my = dpg.get_mouse_pos(local=False)
+        for a in self.areas:
+            chk, run = f"at_chk_{a.key}", f"at_run_{a.key}"
+            y0, y1 = dpg.get_item_rect_min(run)[1], dpg.get_item_rect_max(run)[1]
+            x0, x1 = dpg.get_item_rect_min(chk)[0], dpg.get_item_rect_max(run)[0]
+            if y0 - 3 <= my <= y1 + 3 and x0 <= mx <= x1:
+                return a.key
+        return ""
+
+    def _row_bg(self, a: Area, hovered: bool) -> None:
+        if a.state == "실행 중":
+            dpg.highlight_table_row(f"at_row_{a.key}", 0, ROW_RUN)
+        elif hovered:
+            dpg.highlight_table_row(f"at_row_{a.key}", 0, ROW_HOVER)
+        else:
+            dpg.unhighlight_table_row(f"at_row_{a.key}", 0)
+
     def _row_click(self) -> None:
-        """A click anywhere on an area's row opens it, not only on its name (tables report no row rect)."""
+        """Hover highlight on the whole row, and a click anywhere on it (but its checkbox and 실행) opens it."""
+        key = self._row_at_mouse()
+        if key != getattr(self, "_hover_key", ""):
+            old = getattr(self, "_hover_key", "")
+            self._hover_key = key
+            for a in self.areas:
+                if a.key in (old, key):
+                    self._row_bg(a, hovered=a.key == key)
         down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
         pressed = down and not getattr(self, "_mouse_was_down", False)
         self._mouse_was_down = down
-        if not pressed or not dpg.is_item_shown("at_body") or not dpg.is_item_hovered("at_list"):
-            return
-        mx, my = dpg.get_mouse_pos(local=False)
-        for a in self.areas:
-            name, chk, run = f"at_name_{a.key}", f"at_chk_{a.key}", f"at_run_{a.key}"
-            if any(dpg.is_item_hovered(t) for t in (name, chk, run)):
-                return  # those handle their own clicks
-            y0, y1 = dpg.get_item_rect_min(name)[1], dpg.get_item_rect_max(name)[1]
-            x0, x1 = dpg.get_item_rect_min(chk)[0], dpg.get_item_rect_max(run)[0]
-            if y0 - 4 <= my <= y1 + 4 and x0 <= mx <= x1:
-                self._pick_area(a.key)
-                return
+        if pressed and key and not any(dpg.is_item_hovered(f"at_{w}_{key}") for w in ("chk", "run")):
+            self._pick_area(key)
 
     def set_size(self, width: int, height: int) -> None:
         self._height = height
@@ -402,10 +421,7 @@ class AutomationTestTab:
         dpg.set_value(f"at_res_{a.key}", " · ".join(parts))
         dpg.configure_item(f"at_res_{a.key}", color=C_FAIL if a.failed else C_MUTED)
         dpg.set_value(f"at_time_{a.key}", f"{a.seconds:.0f} s" if a.seconds else "")
-        if a.state == "실행 중":
-            dpg.highlight_table_row(f"at_row_{a.key}", 0, ROW_RUN)
-        else:
-            dpg.unhighlight_table_row(f"at_row_{a.key}", 0)
+        self._row_bg(a, hovered=getattr(self, "_hover_key", "") == a.key)
 
     def _paint_summary(self, final: bool = False) -> None:
         run = [a for a in self.areas if a.key in self._running_keys]
@@ -459,7 +475,6 @@ class AutomationTestTab:
     # ---- failures and log ------------------------------------------------------
 
     def _pick_area(self, key: str) -> None:
-        dpg.set_value(f"at_name_{key}", False)  # a click opens the details; the row is not a toggle
         self._detail_key = "" if self._detail_key == key else key
         self._open_fail = ""
         self._fill_detail()
