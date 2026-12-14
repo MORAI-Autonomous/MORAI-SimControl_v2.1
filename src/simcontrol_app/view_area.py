@@ -571,7 +571,9 @@ class ViewArea:
             owner = f" · {', '.join(st.entities)}" if st.entities else ""
             dpg.add_text(f"{st.name}{owner}  ({st.template})", parent=row)
             dpg.add_text(str(st.port), parent=row)
-            dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT, parent=row)
+            # Ticking switches the interface on the simulator (UpdateNetwork, EDIT mode only)
+            dpg.add_checkbox(label="활성" if st.active else "비활성", default_value=st.active, parent=row,
+                             callback=lambda s, a, u: self._set_active(u, a), user_data=st)
             if st.port in open_ports:
                 dpg.add_text("표시 중", color=C_ACCENT, parent=row)
             elif st.supported:
@@ -580,6 +582,20 @@ class ViewArea:
                 dpg.add_text("다음 단계", color=C_FAINT, parent=row)
         n_cam = sum(1 for s in streams if s.supported)
         dpg.set_value("va_src_note", f"{len(streams)}개 · 표시 가능 {n_cam}개")
+
+    def _set_active(self, stream: Stream, active: bool) -> None:
+        word = "활성" if active else "비활성"
+
+        def worker() -> None:
+            try:
+                self._call("UpdateNetwork", name=stream.name, set_active=True, active=active)
+            except Exception as exc:
+                msg = ("편집 모드에서만 바꿀 수 있습니다" if "WRONG_MODE" in str(exc) else str(exc))
+                ui_queue.post(lambda m=msg: log_store.warn("보기", f"{stream.name} {word} 실패: {m}"))
+            else:
+                ui_queue.post(lambda: log_store.info("보기", f"{stream.name} → {word}"))
+            ui_queue.post(self.refresh_sources)   # the list shows the simulator's state either way
+        threading.Thread(target=worker, daemon=True).start()
 
     # ---- views --------------------------------------------------------------
 
