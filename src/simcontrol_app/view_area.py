@@ -156,6 +156,7 @@ class View:
     chart_hidden: bool = True  # charts start hidden; the header button shows them
     output_off: str = ""  # "Camera_1 RGB" when the camera's output for this stream is off
     output_checked: float = 0.0
+    no_signal: str = ""  # sub-line of the NO SIGNAL picture now shown in place of the frame ("" = frames)
 
     def tag(self, suffix: str) -> str:
         return f"view{self.index}_{suffix}"
@@ -802,6 +803,22 @@ class ViewArea:
         data = canvas.ravel()
         ui_queue.post(lambda v=view, d=data, size=(cw, ch): self._show_frame(v, d, size))
 
+    def _post_no_signal(self, view: View) -> None:
+        """Fill the view's texture with a NO SIGNAL card (cv2 text is ASCII only)."""
+        cw, ch = self.tex_size[view.index]
+        img = np.full((ch, cw, 3), 28, dtype=np.uint8)
+        big = max(0.6, min(2.0, cw / 420))
+        title = "NO SIGNAL"
+        (tw, th), _ = cv2.getTextSize(title, cv2.FONT_HERSHEY_SIMPLEX, big, 2)
+        cv2.putText(img, title, ((cw - tw) // 2, (ch + th) // 2 - 8), cv2.FONT_HERSHEY_SIMPLEX, big, (90, 190, 235), 2,
+                    cv2.LINE_AA)
+        small = big * 0.45
+        (sw, sh), _ = cv2.getTextSize(view.no_signal, cv2.FONT_HERSHEY_SIMPLEX, small, 1)
+        cv2.putText(img, view.no_signal, ((cw - sw) // 2, (ch + th) // 2 + sh + 10), cv2.FONT_HERSHEY_SIMPLEX, small,
+                    (150, 150, 160), 1, cv2.LINE_AA)
+        data = (cv2.cvtColor(img, cv2.COLOR_BGR2RGBA).astype(np.float32) / 255.0).ravel()
+        ui_queue.post(lambda v=view, d=data, size=(cw, ch): self._show_frame(v, d, size))
+
     def _show_frame(self, view: View, data: np.ndarray, size: tuple) -> None:
         # A frame made for a texture size that has since changed is dropped
         if self.views[view.index] is not view or size != self.tex_size[view.index]:
@@ -821,7 +838,9 @@ class ViewArea:
         old, self.tex_tag[slot], self.tex_size[slot] = self.tex_tag[slot], tag, size
         dpg.delete_item(old)
         view = self.views[slot]
-        if view is not None and view.last_frame is not None:
+        if view is not None and view.no_signal:
+            self._post_no_signal(view)
+        elif view is not None and view.last_frame is not None:
             self._post_frame(view, view.last_frame)  # frozen or slow streams show at once
 
     # ---- layout -------------------------------------------------------------
@@ -932,6 +951,16 @@ class ViewArea:
                 self._check_output(view, now)
             elif view.output_off:
                 view.output_off = ""
+            # A stream that stopped while the scenario plays: drop the last frame for a NO SIGNAL picture, so
+            # a dead stream does not pass for a live one
+            lost = quiet and not halted and bool(arrivals) and view.stream.is_image and not view.frozen
+            sub = (f"{view.output_off} output off" if view.output_off else "no data received") if lost else ""
+            if sub != view.no_signal:
+                view.no_signal = sub
+                if sub:
+                    self._post_no_signal(view)
+                elif view.last_frame is not None:
+                    self._post_frame(view, view.last_frame)
             if halted and quiet:
                 # Not sending because the scenario is not playing: say so instead of "수신 없음"
                 dpg.set_value(view.tag("rate"), halted)
