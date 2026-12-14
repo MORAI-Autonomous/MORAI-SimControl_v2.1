@@ -33,6 +33,10 @@ SWEEP = "sweep"
 # pytest -v line: suites/<area>/test_x.py::test_name[param] PASSED   [ 12%]
 RESULT_RE = re.compile(r"^suites/([^/]+)/(\S+?)::(\S+)\s+(PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)")
 LOG_LINES = 400
+# The node id pytest -v writes before a test runs (its outcome follows on the same line when it ends)
+RUNNING_RE = re.compile(r"^suites/([^/]+)/(\S+?)::(\S+)\s*$")
+C_ACCENT = (95, 155, 255)
+ROW_RUN = (40, 60, 100)
 
 
 @dataclass
@@ -81,6 +85,8 @@ class AutomationTestTab:
         self._running_keys: List[str] = []
         self._stopped = False
         self._abort = ""         # pytest's "! ... !" line when the run could not start (no simulator, ...)
+        self._total = 0          # pytest's "collected N items"
+        self._current = ""       # test running now
 
     # ---- build ----------------------------------------------------------------
 
@@ -101,13 +107,16 @@ class AutomationTestTab:
                          "편집/재생을 바꾸며, 맵 열기 테스트는 맵도 바꿉니다. 바꾼 모드는 끝날 때 되돌립니다.",
                          color=C_WARN, wrap=0)
             dpg.add_text("", tag="at_summary", color=C_TEXT)
+            dpg.add_progress_bar(tag="at_progress", default_value=0.0, width=-1, overlay="")
+            dpg.add_text("", tag="at_current", color=C_ACCENT)
             with dpg.table(tag="at_table", header_row=True, resizable=True, policy=dpg.mvTable_SizingStretchProp,
                            borders_innerH=True, row_background=True, height=420, scrollY=True):
                 dpg.add_table_column(label="", width_fixed=True, init_width_or_weight=28)
                 dpg.add_table_column(label="영역", init_width_or_weight=4.0)
                 dpg.add_table_column(label="폴더", init_width_or_weight=1.6)
                 dpg.add_table_column(label="테스트", init_width_or_weight=0.7)
-                dpg.add_table_column(label="결과", init_width_or_weight=2.2)
+                dpg.add_table_column(label="상태", init_width_or_weight=1.3)
+                dpg.add_table_column(label="결과", init_width_or_weight=2.0)
                 dpg.add_table_column(label="시간", init_width_or_weight=0.8)
                 dpg.add_table_column(label="", width_fixed=True, init_width_or_weight=70)
                 for a in self.areas:
@@ -116,6 +125,7 @@ class AutomationTestTab:
                         dpg.add_text(a.label + ("  (전수 조사 · 오래 걸림)" if a.key == SWEEP else ""))
                         dpg.add_text(a.key, color=C_FAINT)
                         dpg.add_text(str(a.count), color=C_MUTED)
+                        dpg.add_text("", tag=f"at_state_{a.key}")
                         dpg.add_text("", tag=f"at_res_{a.key}")
                         dpg.add_text("", tag=f"at_time_{a.key}", color=C_MUTED)
                         dpg.add_button(label="실행", tag=f"at_run_{a.key}", width=-1,
@@ -152,14 +162,16 @@ class AutomationTestTab:
                 a.seconds, a.state, a.failures = 0.0, "대기", []
         self._running_keys = keys
         self._stopped, self._abort = False, ""
+        self._total, self._current = 0, ""
+        for a in self.areas:
+            self._paint(a)
         self._log = [" ".join(args[1:])]
         self._results_dir = None
         self._started = time.time()
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
         try:
             self._proc = subprocess.Popen(args, cwd=str(AUTOMATION_DIR), stdout=subprocess.PIPE,
-                                          stderr=subprocess.STDOUT, env=env, text=True, encoding="utf-8",
-                                          errors="replace", bufsize=1)
+                                          stderr=subprocess.STDOUT, env=env, bufsize=0)
         except OSError as e:
             log_store.error("Automation Test", f"실행 실패: {e}")
             return
@@ -174,20 +186,49 @@ class AutomationTestTab:
             self._log.append("— 중지 —")
 
     def _read(self, proc: subprocess.Popen) -> None:
-        last = time.time()
-        for line in proc.stdout:
-            line = line.rstrip()
-            now = time.time()
-            ui_queue.post(lambda l=line, dt=now - last: self._on_line(l, dt))
-            last = now
+        """Reads raw chunks, not lines: the node id of the running test arrives before its line ends."""
+        import codecs
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        fd = proc.stdout.fileno()
+        buf, last = "", time.time()
+        while True:
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break
+            buf += decoder.decode(chunk).replace("\r\n", "\n")
+            *lines, buf = buf.split("\n")
+            for line in lines:
+                now = time.time()
+                ui_queue.post(lambda l=line.rstrip(), dt=now - last: self._on_line(l, dt))
+                last = now
+            if buf:
+                m = RUNNING_RE.match(buf)
+                if m:
+                    ui_queue.post(lambda k=m.group(1), t=m.group(3): self._on_running(k, t))
         code = proc.wait()
         ui_queue.post(lambda: self._finish(code))
+
+    def _on_running(self, key: str, test: str) -> None:
+        area = next((a for a in self.areas if a.key == key), None)
+        if area is None:
+            return
+        for a in self.areas:
+            if a.state == "실행 중" and a is not area:
+                a.state = "완료"
+                self._paint(a)
+        area.state = "실행 중"
+        self._current = f"{area.label}  ›  {test}"
+        self._paint(area)
+        self._paint_summary()
 
     def _on_line(self, line: str, dt: float) -> None:
         self._log.append(line)
         del self._log[:-LOG_LINES]
         if line.startswith("! ") and line.endswith(" !"):
             self._abort = line.strip("! ").strip()
+        m_col = re.search(r"collected (\d+) items?", line)
+        if m_col:
+            self._total = int(m_col.group(1))
         if line.startswith("results: "):
             self._results_dir = Path(line[len("results: "):].strip())
         m = RESULT_RE.match(line)
@@ -198,6 +239,7 @@ class AutomationTestTab:
                 for a in self.areas:   # areas run in order: the ones before this are done
                     if a.state == "실행 중" and a is not area:
                         a.state = "완료"
+                        self._paint(a)
                 area.state = "실행 중"
                 area.seconds += dt
                 if outcome in ("PASSED", "XPASS", "XFAIL"):
@@ -222,6 +264,7 @@ class AutomationTestTab:
                     a.state = "중지" if stopped else ("실행 안 됨" if self._abort or code not in (0, 1) else "완료")
                 self._paint(a)
         self._set_running(False)
+        self._current = ""
         self._paint_summary(final=True)
         if self._abort:
             dpg.set_value("at_summary", f"실행 안 됨: {self._abort}")
@@ -233,6 +276,14 @@ class AutomationTestTab:
     # ---- view -----------------------------------------------------------------
 
     def _paint(self, a: Area) -> None:
+        done = a.passed + a.failed + a.skipped
+        total = max(a.count, done)
+        state = {"대기": ("대기", C_FAINT), "실행 중": (f"▶ 진행 중 {min(done + 1, total)} / {total}", C_ACCENT),
+                 "완료": ("✓ 완료" if not a.failed else "✗ 완료", C_PASS if not a.failed else C_FAIL),
+                 "중지": (f"중지 ({done} / {total})", C_WARN), "실행 안 됨": ("실행 안 됨", C_FAIL)}.get(
+            a.state, ("", C_MUTED))
+        dpg.set_value(f"at_state_{a.key}", state[0])
+        dpg.configure_item(f"at_state_{a.key}", color=state[1])
         parts = []
         if a.passed:
             parts.append(f"통과 {a.passed}")
@@ -240,25 +291,35 @@ class AutomationTestTab:
             parts.append(f"실패 {a.failed}")
         if a.skipped:
             parts.append(f"건너뜀 {a.skipped}")
-        text = " · ".join(parts) or a.state
-        if a.state == "실행 중":
-            text += "  (실행 중)"
-        elif a.state == "중지":
-            text += "  (중지)"
-        colour = C_FAIL if a.failed or a.state == "실행 안 됨" else (C_PASS if a.passed and a.state == "완료" else C_MUTED)
-        dpg.set_value(f"at_res_{a.key}", text)
-        dpg.configure_item(f"at_res_{a.key}", color=colour)
+        dpg.set_value(f"at_res_{a.key}", " · ".join(parts))
+        dpg.configure_item(f"at_res_{a.key}", color=C_FAIL if a.failed else C_MUTED)
         dpg.set_value(f"at_time_{a.key}", f"{a.seconds:.0f} s" if a.seconds else "")
+        row = self.areas.index(a)
+        if a.state == "실행 중":
+            dpg.highlight_table_row("at_table", row, ROW_RUN)
+        else:
+            dpg.unhighlight_table_row("at_table", row)
         fails = [f for x in self.areas for f in x.failures]
         dpg.set_value("at_failures", "\n".join(fails) if fails else "")
 
     def _paint_summary(self, final: bool = False) -> None:
         run = [a for a in self.areas if a.key in self._running_keys]
-        p, f, s = (sum(a.passed for a in run), sum(a.failed for a in run), sum(a.skipped for a in run))
+        p, f, sk = (sum(a.passed for a in run), sum(a.failed for a in run), sum(a.skipped for a in run))
+        done = p + f + sk
+        total = self._total or sum(a.count for a in run)
         elapsed = time.time() - self._started if self._started else 0
-        head = "결과" if final else "실행 중"
-        dpg.set_value("at_summary", f"{head}: 통과 {p} · 실패 {f} · 건너뜀 {s} · {elapsed:.0f} s")
+        clock = f"{int(elapsed) // 60}:{int(elapsed) % 60:02d}"
+        areas_done = sum(1 for a in run if a.state == "완료")
+        if final:
+            head = f"결과: 통과 {p} · 실패 {f} · 건너뜀 {sk}  ({done} / {total}) · {clock}"
+        else:
+            head = (f"전체 {min(done + 1, total)} / {total} 진행 중 · 영역 {areas_done} / {len(run)} 완료 · "
+                    f"통과 {p} · 실패 {f} · 건너뜀 {sk} · 경과 {clock}")
+        dpg.set_value("at_summary", head)
         dpg.configure_item("at_summary", color=C_FAIL if f else (C_PASS if final else C_TEXT))
+        dpg.set_value("at_progress", done / total if total else 0.0)
+        dpg.configure_item("at_progress", overlay=f"{done} / {total}")
+        dpg.set_value("at_current", "" if final else (f"지금: {self._current}" if self._current else "준비 중…"))
 
     def _set_running(self, running: bool) -> None:
         dpg.configure_item("at_btn_all", enabled=not running)

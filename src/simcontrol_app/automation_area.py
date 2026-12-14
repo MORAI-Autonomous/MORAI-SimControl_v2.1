@@ -136,7 +136,7 @@ class AutomationArea:
         self.split = 0.5                     # request share of the request + response width
         self._size = (0, 0)
         self._pending: Optional[Dict[str, Any]] = None  # saved state waiting for the API list
-        self.tab = "call"
+        self.tab = "test"   # tests are the main use; single API calls come second
         self.tests = AutomationTestTab(self._target)
 
     # ---- build ----------------------------------------------------------------
@@ -157,8 +157,8 @@ class AutomationArea:
 
     def build(self, parent: int | str) -> None:
         with dpg.group(parent=parent, horizontal=True):
-            dpg.add_button(tag="au_tab_call", label="API 호출", callback=lambda: self._set_tab("call"))
             dpg.add_button(tag="au_tab_test", label="Automation Test", callback=lambda: self._set_tab("test"))
+            dpg.add_button(tag="au_tab_call", label="API 호출", callback=lambda: self._set_tab("call"))
         self._build_call(parent)
         self.tests.build(parent)
         self._set_tab(self.tab)
@@ -317,7 +317,7 @@ class AutomationArea:
         if not state:
             return
         self.split = float(state.get("split", 0.5))
-        self._set_tab(state.get("tab", "call"))
+        self._set_tab(state.get("tab", "test"))
         self._apply_split()
         dpg.set_value("au_search", state.get("search", ""))
         dpg.set_value("au_resp_search", state.get("resp_search", ""))
