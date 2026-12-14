@@ -27,6 +27,17 @@ C_WARN = (240, 170, 60)
 LIST_W = 300
 HISTORY_MAX = 50
 RESPONSE_MAX_CHARS = 200_000  # a camera image in base64 would freeze the text box
+TREE_MAX_ITEMS = 4000         # rows drawn in the tree view; the rest is summarised
+TREE_STR_MAX = 300            # long strings are cut in the tree (copy gives the whole response)
+TREE_LIST_MAX = 200           # items shown per list
+
+# JSON colours of the VS Code Dark+ theme
+J_KEY = (156, 220, 254)
+J_STR = (206, 145, 120)
+J_NUM = (181, 206, 168)
+J_LIT = (86, 156, 214)    # true / false / null
+J_PUNCT = (150, 150, 160)
+J_HIT = (255, 215, 0)
 
 # Opcode group (opcode >> 16) -> list heading
 GROUPS = {
@@ -144,7 +155,15 @@ class AutomationArea:
                     dpg.add_text("응답", color=C_MUTED)
                     dpg.add_text("", tag="au_result")
                     dpg.add_button(label="복사", callback=lambda: dpg.set_clipboard_text(dpg.get_value("au_response")))
-                dpg.add_input_text(tag="au_response", multiline=True, readonly=True, width=-1, height=-1)
+                with dpg.group(horizontal=True):
+                    dpg.add_input_text(tag="au_resp_search", hint="응답에서 찾기 (키·값)", width=-170,
+                                       callback=lambda: self._render_response())
+                    dpg.add_radio_button(["트리", "텍스트"], tag="au_resp_mode", default_value="트리",
+                                         horizontal=True, callback=lambda: self._render_response())
+                dpg.add_text("", tag="au_resp_note", color=C_FAINT)
+                with dpg.child_window(tag="au_resp_tree", border=False, height=-1, horizontal_scrollbar=True):
+                    pass
+                dpg.add_input_text(tag="au_response", multiline=True, readonly=True, width=-1, height=-1, show=False)
 
     def set_size(self, width: int, height: int) -> None:
         side = max(300, (width - LIST_W - 24) // 2)
@@ -277,6 +296,11 @@ class AutomationArea:
         if len(body) > RESPONSE_MAX_CHARS:
             body = body[:RESPONSE_MAX_CHARS] + f"\n… ({len(call.response):,}자 중 앞부분만 표시, 복사는 전체)"
         dpg.set_value("au_response", body)
+        try:
+            self._resp_obj = json.loads(call.response) if call.ok else None
+        except ValueError:
+            self._resp_obj = None
+        self._render_response()
         dpg.set_value("au_result", f"{'✓ OK' if call.ok else '✗ 실패'} · {call.op} · {call.ms:.0f} ms")
         dpg.configure_item("au_result", color=C_PASS if call.ok else C_FAIL)
 
@@ -305,3 +329,101 @@ class AutomationArea:
         line = python_line(self.selected, fields)
         dpg.set_clipboard_text(line)
         dpg.set_value("au_req_note", "복사함: " + (line if len(line) < 120 else line[:117] + "…"))
+
+    # ---- response view --------------------------------------------------------
+
+    def _render_response(self) -> None:
+        """Tree view with Dark+ colours; text view is the indented JSON. The search keeps only the branches
+        whose key or value holds the word and opens them."""
+        tree_mode = dpg.get_value("au_resp_mode") == "트리" and getattr(self, "_resp_obj", None) is not None
+        dpg.configure_item("au_resp_tree", show=tree_mode)
+        dpg.configure_item("au_response", show=not tree_mode)
+        dpg.delete_item("au_resp_tree", children_only=True)
+        dpg.set_value("au_resp_note", "")
+        if not tree_mode:
+            return
+        word = dpg.get_value("au_resp_search").strip().lower()
+        self._budget = TREE_MAX_ITEMS
+        self._hits = 0
+        self._node("au_resp_tree", None, self._resp_obj, word, depth=0)
+        notes = []
+        if word:
+            notes.append(f"'{dpg.get_value('au_resp_search').strip()}' {self._hits}곳")
+        if self._budget <= 0:
+            notes.append(f"앞 {TREE_MAX_ITEMS}줄만 표시 · 전체는 텍스트 보기나 복사로")
+        dpg.set_value("au_resp_note", " · ".join(notes))
+
+    @staticmethod
+    def _matches(key: Optional[str], value: Any, word: str) -> bool:
+        if not word:
+            return True
+        if key is not None and word in str(key).lower():
+            return True
+        if isinstance(value, dict):
+            return any(AutomationArea._matches(k, v, word) for k, v in value.items())
+        if isinstance(value, list):
+            return any(AutomationArea._matches(None, v, word) for v in value)
+        return word in json.dumps(value, ensure_ascii=False).lower()
+
+    @staticmethod
+    def _embedded_json(value: Any) -> Any:
+        """A string that holds a JSON object or list (settings_json and the like), parsed; else None."""
+        if isinstance(value, str) and value[:1] in "{[" and len(value) > 1:
+            try:
+                inner = json.loads(value)
+            except ValueError:
+                return None
+            return inner if isinstance(inner, (dict, list)) else None
+        return None
+
+    def _node(self, parent: Any, key: Optional[str], value: Any, word: str, depth: int) -> None:
+        if self._budget <= 0 or not self._matches(key, value, word):
+            return
+        self._budget -= 1
+        inner = self._embedded_json(value)
+        label_key = "" if key is None else (f"[{key}]" if isinstance(key, int) else str(key))
+        if isinstance(value, (dict, list)) or inner is not None:
+            body = inner if inner is not None else value
+            count = len(body)
+            kind = ("{…}" if isinstance(body, dict) else f"[{count}]") + ("  JSON 문자열" if inner is not None else "")
+            label = f"{label_key}  {kind}" if label_key else kind
+            opened = depth < 2 or bool(word)
+            with dpg.tree_node(label=label, parent=parent, default_open=opened) as node:
+                dpg.bind_item_theme(node, self._key_theme())
+                items = body.items() if isinstance(body, dict) else enumerate(body)
+                for i, (k, v) in enumerate(items):
+                    if isinstance(body, list) and i >= TREE_LIST_MAX:
+                        dpg.add_text(f"… {count - TREE_LIST_MAX}개 더", parent=node, color=J_PUNCT)
+                        break
+                    self._node(node, k, v, word, depth + 1)
+            return
+        with dpg.group(horizontal=True, parent=parent, horizontal_spacing=4):
+            if label_key:
+                hit_key = bool(word) and word in label_key.lower()
+                dpg.add_text(label_key, color=J_HIT if hit_key else J_KEY)
+                dpg.add_text(":", color=J_PUNCT)
+            text, colour = self._leaf(value)
+            hit = bool(word) and word in text.lower()
+            self._hits += 1 if word and (hit or word in label_key.lower()) else 0
+            item = dpg.add_text(text, color=J_HIT if hit else colour)
+            if isinstance(value, str) and len(value) > TREE_STR_MAX:
+                with dpg.tooltip(item):
+                    dpg.add_text(f"{len(value):,}자 · 전체는 복사로", color=C_MUTED)
+
+    @staticmethod
+    def _leaf(value: Any) -> tuple:
+        if isinstance(value, bool) or value is None:
+            return json.dumps(value), J_LIT
+        if isinstance(value, (int, float)):
+            return json.dumps(value), J_NUM
+        text = json.dumps(value, ensure_ascii=False)
+        if len(text) > TREE_STR_MAX:
+            text = text[:TREE_STR_MAX] + "…\""
+        return text, J_STR
+
+    def _key_theme(self) -> Any:
+        if not dpg.does_item_exist("th_json_node"):
+            with dpg.theme(tag="th_json_node"):
+                with dpg.theme_component(dpg.mvTreeNode):
+                    dpg.add_theme_color(dpg.mvThemeCol_Text, J_KEY)
+        return "th_json_node"
