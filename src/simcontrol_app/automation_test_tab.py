@@ -120,6 +120,8 @@ class AutomationTestTab:
                          color=C_WARN, wrap=0)
             dpg.add_text("", tag="at_summary", color=C_TEXT)
             dpg.add_progress_bar(tag="at_progress", default_value=0.0, width=-1, overlay="")
+            # The bar's own overlay follows the fill; this count stays centred (placed in tick)
+            dpg.add_text("", tag="at_progress_text", color=C_TEXT, pos=(0, 0))
             dpg.add_text("", tag="at_current", color=C_ACCENT)
             # One small table per row with the same column weights, so the columns line up and a
             # full-width block (failures, then a failure's log) can sit right under its area's row
@@ -178,6 +180,14 @@ class AutomationTestTab:
         dpg.configure_item("at_log", height=room - list_h)
 
     def tick(self) -> None:
+        if dpg.is_item_shown("at_body"):
+            x0, y0 = dpg.get_item_pos("at_progress")
+            # A progress bar reports no rect: it spans the full width like the drag bar below
+            w = dpg.get_item_rect_size("at_split")[0]
+            h = dpg.get_item_configuration("at_progress")["height"] or 0
+            h = h if h > 0 else 24
+            tw, th = dpg.get_text_size(dpg.get_value("at_progress_text") or " ") or (0, 0)
+            dpg.set_item_pos("at_progress_text", (int(x0 + (w - tw) / 2), int(y0 + (h - th) / 2)))
         # The bar's own press is not reliable in the main loop: track the mouse instead
         down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
         if down and not getattr(self, "_dragging", False) and dpg.is_item_hovered("at_split"):
@@ -394,7 +404,7 @@ class AutomationTestTab:
         dpg.set_value("at_summary", head)
         dpg.configure_item("at_summary", color=C_FAIL if f else (C_PASS if final else C_TEXT))
         dpg.set_value("at_progress", done / total if total else 0.0)
-        dpg.configure_item("at_progress", overlay=f"{done} / {total}")
+        dpg.set_value("at_progress_text", f"{done} / {total}")
         dpg.set_value("at_current", "" if final else (f"지금: {self._current}" if self._current else "준비 중…"))
 
     def _set_running(self, running: bool) -> None:
