@@ -468,6 +468,11 @@ class ViewArea:
             try:
                 streams = work()
             except Exception as exc:
+                # In the lobby no suite is open, so the simulator refuses with NOTHING_LOADED; the list fills
+                # itself every few seconds until one is, so this is a state, not an error
+                if "NOTHING_LOADED" in str(exc):
+                    ui_queue.post(lambda: dpg.set_value("va_src_note", "Suite 를 열면 스트림이 표시됩니다"))
+                    return
                 ui_queue.post(lambda e=exc: (dpg.set_value("va_src_note", f"실패: {e}"),
                                              log_store.error("보기", f"ListNetworks 실패: {e}")))
                 return

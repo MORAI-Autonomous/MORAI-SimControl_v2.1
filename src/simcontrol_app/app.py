@@ -9,6 +9,7 @@ All simulator calls run on worker threads; results come back through utils.ui_qu
 
 import os
 import socket
+import subprocess
 import sys
 import traceback
 from pathlib import Path
@@ -518,6 +519,7 @@ class SimControlApp:
                 add_switch("sw_log_follow", "자동 스크롤", default=True,
                            callback=lambda on: setattr(self, "log_follow", on))
                 dpg.add_button(label="지우기", callback=self._clear_log)
+                dpg.add_button(label="로그 폴더", callback=self._open_log_folder)
             with dpg.table(tag="log_table", header_row=True, scrollY=True, row_background=True,
                            borders_innerH=False, policy=dpg.mvTable_SizingFixedFit, height=-1):
                 dpg.add_table_column(label="시각", width_fixed=True, init_width_or_weight=140)
@@ -827,6 +829,18 @@ class SimControlApp:
         entries, _ = log_store.snapshot()
         for e in [x for x in entries if self._matches(x)][-LOG_ROWS_MAX:]:
             self._add_log_row(e)
+
+    def _open_log_folder(self) -> None:
+        # Each run appends to its own file there (log_store); clearing the drawer leaves the file whole
+        folder = log_store.LOG_DIR
+        folder.mkdir(exist_ok=True)
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(str(folder))  # noqa: S606 - local folder only
+            else:
+                subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(folder)])
+        except OSError as exc:
+            log_store.warn("로그", f"폴더를 열 수 없습니다: {folder} ({exc})")
 
     def _clear_log(self) -> None:
         log_store.clear()
