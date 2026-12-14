@@ -494,16 +494,11 @@ class AutomationTestTab:
                 name = tid.split("::", 1)[-1]
                 reason = self._reasons.get(tid, "")
                 is_open = tid == self._open_fail
-                # Name in red, reason in white; both open the log
-                with dpg.group(horizontal=True, parent=box, horizontal_spacing=24):
-                    head = f"{'▼' if is_open else '▶'} ✗ {name}"
-                    item = dpg.add_selectable(label=head, default_value=is_open,
-                                              width=int(dpg.get_text_size(head)[0]) + 8 if dpg.get_text_size(head) else 0,
-                                              callback=lambda s, ap, u: self._pick_failure(u), user_data=tid)
-                    dpg.bind_item_theme(item, self._fail_theme())
-                    if reason:
-                        dpg.add_selectable(label=reason, default_value=is_open,
-                                           callback=lambda s, ap, u: self._pick_failure(u), user_data=tid)
+                # Title line (name and reason) in red; the log under it stays white
+                item = dpg.add_selectable(label=f"{'▼' if is_open else '▶'} ✗ {name}" + (f"      {reason}" if reason else ""),
+                                          parent=box, default_value=is_open,
+                                          callback=lambda s, ap, u: self._pick_failure(u), user_data=tid)
+                dpg.bind_item_theme(item, self._fail_theme())
                 if is_open:
                     lines = self._outputs.get(tid, ["(출력 없음)"])
                     self._fail_log_h = min(420, max(80, len(lines) * 17 + 16))
