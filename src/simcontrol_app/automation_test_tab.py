@@ -137,7 +137,11 @@ class AutomationTestTab:
                         dpg.add_text(a.key, color=C_FAINT)
                         dpg.add_text(str(a.count), color=C_MUTED)
                         dpg.add_text("", tag=f"at_state_{a.key}")
-                        dpg.add_text("", tag=f"at_res_{a.key}")
+                        with dpg.group(horizontal=True, horizontal_spacing=0):
+                            # Each count in its own colour: passes green, failures red, skips grey
+                            dpg.add_text("", tag=f"at_res_p_{a.key}", color=C_PASS)
+                            dpg.add_text("", tag=f"at_res_f_{a.key}", color=C_FAIL)
+                            dpg.add_text("", tag=f"at_res_s_{a.key}", color=C_MUTED)
                         dpg.add_text("", tag=f"at_time_{a.key}", color=C_MUTED)
                         dpg.add_button(label="실행", tag=f"at_run_{a.key}", width=-1,
                                        callback=lambda s, ap, u: self.run([u]), user_data=a.key)
@@ -411,15 +415,10 @@ class AutomationTestTab:
             a.state, ("", C_MUTED))
         dpg.set_value(f"at_state_{a.key}", state[0])
         dpg.configure_item(f"at_state_{a.key}", color=state[1])
-        parts = []
-        if a.passed:
-            parts.append(f"통과 {a.passed}")
-        if a.failed:
-            parts.append(f"실패 {a.failed}")
-        if a.skipped:
-            parts.append(f"건너뜀 {a.skipped}")
-        dpg.set_value(f"at_res_{a.key}", " · ".join(parts))
-        dpg.configure_item(f"at_res_{a.key}", color=C_FAIL if a.failed else C_MUTED)
+        sep = ""
+        for tag, n, word in (("p", a.passed, "통과"), ("f", a.failed, "실패"), ("s", a.skipped, "건너뜀")):
+            dpg.set_value(f"at_res_{tag}_{a.key}", f"{sep}{word} {n}" if n else "")
+            sep = " · " if n or sep else ""
         dpg.set_value(f"at_time_{a.key}", f"{a.seconds:.0f} s" if a.seconds else "")
         self._row_bg(a, hovered=getattr(self, "_hover_key", "") == a.key)
 
@@ -495,9 +494,16 @@ class AutomationTestTab:
                 name = tid.split("::", 1)[-1]
                 reason = self._reasons.get(tid, "")
                 is_open = tid == self._open_fail
-                dpg.add_selectable(label=f"{'▼' if is_open else '▶'} ✗ {name}" + (f"      {reason}" if reason else ""),
-                                   parent=box, default_value=is_open,
-                                   callback=lambda s, ap, u: self._pick_failure(u), user_data=tid)
+                # Name in red, reason in white; both open the log
+                with dpg.group(horizontal=True, parent=box, horizontal_spacing=24):
+                    head = f"{'▼' if is_open else '▶'} ✗ {name}"
+                    item = dpg.add_selectable(label=head, default_value=is_open,
+                                              width=int(dpg.get_text_size(head)[0]) + 8 if dpg.get_text_size(head) else 0,
+                                              callback=lambda s, ap, u: self._pick_failure(u), user_data=tid)
+                    dpg.bind_item_theme(item, self._fail_theme())
+                    if reason:
+                        dpg.add_selectable(label=reason, default_value=is_open,
+                                           callback=lambda s, ap, u: self._pick_failure(u), user_data=tid)
                 if is_open:
                     lines = self._outputs.get(tid, ["(출력 없음)"])
                     self._fail_log_h = min(420, max(80, len(lines) * 17 + 16))
@@ -505,6 +511,13 @@ class AutomationTestTab:
                                        width=-1, height=self._fail_log_h)
             dpg.add_spacer(parent=box, height=4)
         self._relayout()
+
+    def _fail_theme(self) -> int:
+        if not dpg.does_item_exist("at_th_fail_name"):
+            with dpg.theme(tag="at_th_fail_name"):
+                with dpg.theme_component(dpg.mvSelectable):
+                    dpg.add_theme_color(dpg.mvThemeCol_Text, C_FAIL)
+        return "at_th_fail_name"
 
     def _pick_failure(self, tid: str) -> None:
         self._open_fail = "" if self._open_fail == tid else tid
