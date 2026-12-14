@@ -453,7 +453,7 @@ def json_lines(obj: Any) -> List[List[tuple]]:
         if isinstance(body, (dict, list)):
             open_b, close_b = ("{", "}") if isinstance(body, dict) else ("[", "]")
             colour = BRACKETS[depth % len(BRACKETS)]
-            note = [("   // JSON 문자열", J_NOTE)] if inner is not None else []
+            note = [("   // JSON string", J_NOTE)] if inner is not None else []
             if not body:
                 out.append(head + [(open_b + close_b, colour)] + tail + note)
                 return

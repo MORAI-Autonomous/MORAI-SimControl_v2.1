@@ -298,12 +298,13 @@ class SimControlApp:
         self.title_font = 0
         self.bold_font = 0
         self.mono_font = 0
+        self.code_font = 0
 
     # ---- build --------------------------------------------------------------
 
     def build(self) -> None:
         self._load_font()
-        self.automation_area.mono_font = self.mono_font
+        self.automation_area.mono_font = self.code_font
         self._build_theme()
         with dpg.window(tag="start_win", no_title_bar=True, no_move=True, no_resize=True):
             self._build_start()
@@ -320,6 +321,8 @@ class SimControlApp:
                                    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf"])
         bold = _first_existing([fonts_dir / "Pretendard-SemiBold.ttf", "C:/Windows/Fonts/malgunbd.ttf"]) or regular
         mono = _first_existing([fonts_dir / "NanumGothicCoding-Regular.ttf", "C:/Windows/Fonts/consola.ttf"])
+        # JSON in the Automation area: Consolas (no Hangul glyphs; Korean in a value shows as '?')
+        code = _first_existing(["C:/Windows/Fonts/consola.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"]) or mono
         if not regular:
             return
 
@@ -335,6 +338,7 @@ class SimControlApp:
             self.title_font = make(bold, TITLE_PX)
             self.bold_font = make(bold, BODY_PX)
             self.mono_font = make(mono, BODY_PX - 1) if mono else 0
+            self.code_font = make(code, BODY_PX - 1) if code else 0
         dpg.bind_font(body)
 
     def _bold(self, item: int) -> None:
