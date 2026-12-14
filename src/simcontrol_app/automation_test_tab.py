@@ -30,11 +30,12 @@ C_WARN = (240, 170, 60)
 
 AUTOMATION_DIR = Path(__file__).resolve().parents[2] / "automation"
 SWEEP = "sweep"
-# pytest -v line: suites/<area>/test_x.py::test_name[param] PASSED   [ 12%]
-RESULT_RE = re.compile(r"^suites/([^/]+)/(\S+?)::(\S+)\s+(PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)")
 LOG_LINES = 400
 # The node id pytest -v writes before a test runs (its outcome follows on the same line when it ends)
-RUNNING_RE = re.compile(r"^suites/([^/]+)/(\S+?)::(\S+)\s*$")
+# A test's node id starts its line; the test's own prints (call logs) can follow on that line and on
+# later lines, and the outcome with the percentage ends the last one.
+RUNNING_RE = re.compile(r"^suites/([^/]+)/(\S+?)::([^\s\[]+(?:\[[^\]]*\])?)")
+OUTCOME_RE = re.compile(r"(?:^|\s)(PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)(?:\s+\(.*\))?(?:\s*\[\s*\d+%\])?\s*$")
 C_ACCENT = (95, 155, 255)
 ROW_RUN = (40, 60, 100)
 
@@ -163,6 +164,7 @@ class AutomationTestTab:
         self._running_keys = keys
         self._stopped, self._abort = False, ""
         self._total, self._current = 0, ""
+        self._cur_key = self._cur_test = ""
         for a in self.areas:
             self._paint(a)
         self._log = [" ".join(args[1:])]
@@ -212,6 +214,9 @@ class AutomationTestTab:
         area = next((a for a in self.areas if a.key == key), None)
         if area is None:
             return
+        if getattr(self, "_cur_key", "") == key and getattr(self, "_cur_test", "") == test:
+            return  # the same test seen again (chunk, then its whole line)
+        self._cur_key, self._cur_test, self._cur_started = key, test, time.time()
         for a in self.areas:
             if a.state == "실행 중" and a is not area:
                 a.state = "완료"
@@ -231,25 +236,23 @@ class AutomationTestTab:
             self._total = int(m_col.group(1))
         if line.startswith("results: "):
             self._results_dir = Path(line[len("results: "):].strip())
-        m = RESULT_RE.match(line)
+        m = RUNNING_RE.match(line)
         if m:
-            key, test, outcome = m.group(1), m.group(3), m.group(4)
-            area = next((a for a in self.areas if a.key == key), None)
-            if area is not None:
-                for a in self.areas:   # areas run in order: the ones before this are done
-                    if a.state == "실행 중" and a is not area:
-                        a.state = "완료"
-                        self._paint(a)
-                area.state = "실행 중"
-                area.seconds += dt
-                if outcome in ("PASSED", "XPASS", "XFAIL"):
-                    area.passed += 1
-                elif outcome == "SKIPPED":
-                    area.skipped += 1
-                else:
-                    area.failed += 1
-                    area.failures.append(f"{key}/{m.group(2)}::{test}")
-                self._paint(area)
+            self._on_running(m.group(1), m.group(3))
+            self._cur_file = m.group(2)
+        m = OUTCOME_RE.search(line)
+        area = next((a for a in self.areas if a.key == getattr(self, "_cur_key", "")), None)
+        if m and area is not None:
+            outcome = m.group(1)
+            area.seconds += time.time() - getattr(self, "_cur_started", time.time())
+            if outcome in ("PASSED", "XPASS", "XFAIL"):
+                area.passed += 1
+            elif outcome == "SKIPPED":
+                area.skipped += 1
+            else:
+                area.failed += 1
+                area.failures.append(f"{area.key}/{getattr(self, '_cur_file', '')}::{self._cur_test}")
+            self._paint(area)
         dpg.set_value("at_log", "\n".join(self._log))
         self._paint_summary()
 
@@ -277,7 +280,7 @@ class AutomationTestTab:
 
     def _paint(self, a: Area) -> None:
         done = a.passed + a.failed + a.skipped
-        total = max(a.count, done)
+        total = max(a.count, done + (1 if a.state == "실행 중" else 0))  # parametrize can run more than counted
         state = {"대기": ("대기", C_FAINT), "실행 중": (f"▶ 진행 중 {min(done + 1, total)} / {total}", C_ACCENT),
                  "완료": ("✓ 완료" if not a.failed else "✗ 완료", C_PASS if not a.failed else C_FAIL),
                  "중지": (f"중지 ({done} / {total})", C_WARN), "실행 안 됨": ("실행 안 됨", C_FAIL)}.get(
