@@ -143,7 +143,7 @@ class AutomationTestTab:
                         dpg.add_text(a.label + ("  (전수 조사 · 오래 걸림)" if a.key == SWEEP else ""),
                                      tag=f"at_name_{a.key}")
                         dpg.add_text(a.key, color=C_FAINT)
-                        dpg.add_text(str(a.count), color=C_MUTED)
+                        dpg.add_text(str(a.count), tag=f"at_count_{a.key}", color=C_MUTED)
                         dpg.add_text("", tag=f"at_state_{a.key}")
                         with dpg.group(horizontal=True, horizontal_spacing=0):
                             # Each count in its own colour: passes green, failures red, skips grey
@@ -253,8 +253,34 @@ class AutomationTestTab:
                 self.split = split
                 self._relayout()
 
+    def _collect_counts(self) -> None:
+        """Real test counts per area: TESTS.md counts functions, but parametrized ones run once per case."""
+        try:
+            out = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
+                                  "suites"], cwd=str(AUTOMATION_DIR), capture_output=True, timeout=60,
+                                 env=dict(os.environ, PYTHONIOENCODING="utf-8")).stdout.decode("utf-8", "replace")
+        except (OSError, subprocess.SubprocessError):
+            return
+        counts: Dict[str, int] = {}
+        for line in out.splitlines():
+            m = re.match(r"suites/([^/]+)/\S+::", line)
+            if m:
+                counts[m.group(1)] = counts.get(m.group(1), 0) + 1
+        if counts:
+            ui_queue.post(lambda: self._set_counts(counts))
+
+    def _set_counts(self, counts: Dict[str, int]) -> None:
+        for a in self.areas:
+            if a.key in counts:
+                a.count = counts[a.key]
+                dpg.set_value(f"at_count_{a.key}", str(a.count))
+                self._paint(a)
+
     def show(self, visible: bool) -> None:
         dpg.configure_item("at_body", show=visible)
+        if visible and not getattr(self, "_counted_once", False):
+            self._counted_once = True
+            threading.Thread(target=self._collect_counts, daemon=True).start()
 
     # ---- run ------------------------------------------------------------------
 
