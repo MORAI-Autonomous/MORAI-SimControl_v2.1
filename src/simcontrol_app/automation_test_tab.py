@@ -40,6 +40,11 @@ LOG_REFRESH_SEC = 0.5
 # later lines, and the outcome with the percentage ends the last one.
 RUNNING_RE = re.compile(r"^suites/([^/]+)/(\S+?)::([^\s\[]+(?:\[[^\]]*\])?)")
 OUTCOME_RE = re.compile(r"(?:^|\s)(PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)(?:\s+\(.*\))?(?:\s*\[\s*\d+%\])?\s*$")
+# automation/common/report_plugin.py drops pytest's PASSED and prints one block per test after it ran:
+#   ✔ PASS   catalog › test_lists_models        0.02s   (then the calls of the test)
+BLOCK_RE = re.compile(r"^\S*\s*(PASS|FAIL|ERROR|SKIP)\s+(\S+) › (.+?)\s+\d+(?:\.\d+)?s\s*$")
+# Glyphs the UI font lacks (they showed as "?"), swapped for ones it has
+GLYPHS = str.maketrans({"─": "-", "✔": "✓", "✘": "✗"})
 C_ACCENT = (95, 155, 255)
 ROW_RUN = (40, 60, 100)
 ROW_HOVER = (50, 56, 72)
@@ -96,6 +101,8 @@ class AutomationTestTab:
         self._outputs: Dict[str, List[str]] = {}   # "area/file::test" -> what the test printed
         self._reasons: Dict[str, str] = {}         # failed test -> one-line reason (junit.xml)
         self._cur_id = ""
+        self._counted: set = set()
+        self._last_id = ""
         self._detail_key = ""    # area whose failures are open under its row
         self._open_fail = ""     # failure whose log is open under it
         self._fail_log_h = 0
@@ -278,6 +285,8 @@ class AutomationTestTab:
         self._cur_id = ""
         self._outputs = {}
         self._reasons = {}
+        self._counted = set()
+        self._last_id = ""
         for a in self.areas:
             self._paint(a)
         self._log = [" ".join(args[1:])]
@@ -340,6 +349,7 @@ class AutomationTestTab:
         self._paint_summary()
 
     def _on_line(self, line: str, dt: float) -> None:
+        line = line.translate(GLYPHS)
         self._log.append(line)
         del self._log[:-LOG_LINES]
         if line.startswith("! ") and line.endswith(" !"):
@@ -354,12 +364,19 @@ class AutomationTestTab:
         if m:
             self._on_running(m.group(1), m.group(3))
             self._cur_file = m.group(2)
-            self._cur_id = f"{m.group(1)}/{m.group(2)}::{m.group(3)}"
+            self._cur_id = self._last_id = f"{m.group(1)}/{m.group(2)}::{m.group(3)}"
             self._outputs.setdefault(self._cur_id, []).append(line)
         m = OUTCOME_RE.search(line)
+        block = BLOCK_RE.match(line)
         area = next((a for a in self.areas if a.key == getattr(self, "_cur_key", "")), None)
-        if m and area is not None:
-            outcome = m.group(1)
+        tid = self._cur_id or getattr(self, "_last_id", "")
+        if block and area is not None and tid and tid not in self._counted:
+            # The block follows the test: keep its lines with the test that just ran
+            m = block
+            self._cur_id = tid
+        if m and area is not None and tid and tid not in self._counted:
+            self._counted.add(tid)
+            outcome = {"PASS": "PASSED", "FAIL": "FAILED", "SKIP": "SKIPPED"}.get(m.group(1), m.group(1))
             area.seconds += time.time() - getattr(self, "_cur_started", time.time())
             if outcome in ("PASSED", "XPASS", "XFAIL"):
                 area.passed += 1
@@ -367,10 +384,11 @@ class AutomationTestTab:
                 area.skipped += 1
             else:
                 area.failed += 1
-                area.failures.append(self._cur_id)
-            if self._cur_id:
-                self._outputs.setdefault(self._cur_id, []).append(line)
-            self._cur_id = ""
+                area.failures.append(tid)
+            self._outputs.setdefault(tid, []).append(line)
+            self._last_id = tid
+            if not block:
+                self._cur_id = ""
             self._paint(area)
             if self._detail_key == area.key:
                 self._fill_detail()
