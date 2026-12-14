@@ -165,6 +165,24 @@ class AutomationTestTab:
         return tag
 
 
+    def _row_click(self) -> None:
+        """A click anywhere on an area's row opens it, not only on its name (tables report no row rect)."""
+        down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
+        pressed = down and not getattr(self, "_mouse_was_down", False)
+        self._mouse_was_down = down
+        if not pressed or not dpg.is_item_shown("at_body") or not dpg.is_item_hovered("at_list"):
+            return
+        mx, my = dpg.get_mouse_pos(local=False)
+        for a in self.areas:
+            name, chk, run = f"at_name_{a.key}", f"at_chk_{a.key}", f"at_run_{a.key}"
+            if any(dpg.is_item_hovered(t) for t in (name, chk, run)):
+                return  # those handle their own clicks
+            y0, y1 = dpg.get_item_rect_min(name)[1], dpg.get_item_rect_max(name)[1]
+            x0, x1 = dpg.get_item_rect_min(chk)[0], dpg.get_item_rect_max(run)[0]
+            if y0 - 4 <= my <= y1 + 4 and x0 <= mx <= x1:
+                self._pick_area(a.key)
+                return
+
     def set_size(self, width: int, height: int) -> None:
         self._height = height
         self._relayout()
@@ -180,6 +198,7 @@ class AutomationTestTab:
         dpg.configure_item("at_log", height=room - list_h)
 
     def tick(self) -> None:
+        self._row_click()
         if dpg.is_item_shown("at_body"):
             x0, y0 = dpg.get_item_pos("at_progress")
             # A progress bar reports no rect: it spans the full width like the drag bar below
