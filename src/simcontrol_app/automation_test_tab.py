@@ -223,13 +223,20 @@ class AutomationTestTab:
         height = getattr(self, "_height", 0)
         if not height or not dpg.does_item_exist("at_list"):
             return
-        room = max(240, height - 200 - 50)   # minus buttons..column header, minus bar and log header
+        # Where the list starts as drawn (the warning can wrap), minus the drag bar and log header below
+        top = dpg.get_item_state("at_list").get("pos", [0, 0])[1] if dpg.is_item_shown("at_body") else 0
+        self._top = top or getattr(self, "_top", 0) or 260
+        room = max(240, height - self._top - 64)
         list_h = int(room * self.split)
         dpg.configure_item("at_list", height=list_h)
         dpg.configure_item("at_log", height=room - list_h)
 
     def tick(self) -> None:
         self._row_click()
+        # Re-fit when the list's top moves (first frame, warning wraps on resize)
+        top = dpg.get_item_state("at_list").get("pos", [0, 0])[1] if dpg.is_item_shown("at_body") else 0
+        if top and top != getattr(self, "_top", 0):
+            self._relayout()
         if dpg.is_item_shown("at_body"):
             x0, y0 = dpg.get_item_pos("at_progress")
             # A progress bar reports no rect: it spans the full width like the drag bar below
@@ -246,7 +253,7 @@ class AutomationTestTab:
         elif not down:
             self._dragging = False
         if getattr(self, "_dragging", False):
-            room = max(240, getattr(self, "_height", 0) - 250)
+            room = max(240, getattr(self, "_height", 0) - getattr(self, "_top", 260) - 64)
             y0, split0 = self._drag_from
             split = min(0.85, max(0.15, split0 + (dpg.get_mouse_pos(local=False)[1] - y0) / room))
             if abs(split - self.split) > 0.002:
