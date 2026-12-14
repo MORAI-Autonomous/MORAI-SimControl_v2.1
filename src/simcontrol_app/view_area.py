@@ -1082,7 +1082,7 @@ class ViewArea:
         age = stats.get("age", stats.get("stale"))
         if st.is_image:
             labels = INFO_ROWS
-            source = " · 시뮬레이터" if stream_types.from_simulator(st.template) else " · 로컬"
+            source = " (시뮬)" if stream_types.from_simulator(st.template) else " (로컬)"
             note = f"{view.output_off} 출력 꺼짐" if view.output_off else (view.extra or "-")
             info = [stream_types.LABELS.get(st.stype, st.template) + source, view.src_size, rate, target, f"UDP {st.port}",
                     f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", note]
