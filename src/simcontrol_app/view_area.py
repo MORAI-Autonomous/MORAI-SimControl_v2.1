@@ -521,6 +521,10 @@ class ViewArea:
 
         def work() -> List[Stream]:
             nets = self._call("ListNetworks").get("networks", [])
+            try:
+                self._edit_mode = self._call("GetScenarioStatus").get("mode") == "SCENARIO_MODE_EDIT"
+            except Exception:
+                self._edit_mode = False
             # The simulator's own templates (GetNetworkTemplates include_content); an older simulator refuses the fields and the
             # local files stand in
             names = sorted({n.get("template_name", "") for n in nets} - {""})
@@ -571,9 +575,15 @@ class ViewArea:
             owner = f" · {', '.join(st.entities)}" if st.entities else ""
             dpg.add_text(f"{st.name}{owner}  ({st.template})", parent=row)
             dpg.add_text(str(st.port), parent=row)
-            # Ticking switches the interface on the simulator (UpdateNetwork, EDIT mode only)
-            dpg.add_checkbox(label="활성" if st.active else "비활성", default_value=st.active, parent=row,
-                             callback=lambda s, a, u: self._set_active(u, a), user_data=st)
+            # State as the simulator reports it, and a separate button to change it (EDIT mode only)
+            with dpg.group(horizontal=True, parent=row):
+                dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT)
+                edit = getattr(self, "_edit_mode", False)
+                b = dpg.add_button(label="끄기" if st.active else "켜기", small=True, enabled=edit,
+                                   callback=lambda s, a, u: self._set_active(u, not u.active), user_data=st)
+                if not edit:
+                    with dpg.tooltip(b):
+                        dpg.add_text("편집 모드에서만 바꿀 수 있습니다")
             if st.port in open_ports:
                 dpg.add_text("표시 중", color=C_ACCENT, parent=row)
             elif st.supported:
@@ -585,6 +595,7 @@ class ViewArea:
 
     def _set_active(self, stream: Stream, active: bool) -> None:
         word = "활성" if active else "비활성"
+        dpg.set_value("va_src_note", f"{stream.name} {word}로 바꾸는 중…")
 
         def worker() -> None:
             try:
