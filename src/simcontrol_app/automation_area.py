@@ -27,9 +27,9 @@ C_WARN = (240, 170, 60)
 LIST_W = 300
 HISTORY_MAX = 50
 RESPONSE_MAX_CHARS = 200_000  # a camera image in base64 would freeze the text box
-TREE_MAX_ITEMS = 4000         # rows drawn in the tree view; the rest is summarised
-TREE_STR_MAX = 300            # long strings are cut in the tree (copy gives the whole response)
-TREE_LIST_MAX = 200           # items shown per list
+CODE_MAX_LINES = 30_000       # lines in the code view; the rest is summarised
+CODE_STR_MAX = 300            # long strings are cut in the code view (copy gives the whole response)
+INDENT = "  "
 
 # JSON colours of the VS Code Dark+ theme
 J_KEY = (156, 220, 254)
@@ -37,7 +37,11 @@ J_STR = (206, 145, 120)
 J_NUM = (181, 206, 168)
 J_LIT = (86, 156, 214)    # true / false / null
 J_PUNCT = (150, 150, 160)
-J_HIT = (255, 215, 0)
+J_HIT_BG = (90, 75, 20)
+J_GUIDE = (60, 62, 72)
+J_LINENO = (95, 97, 110)
+J_NOTE = (106, 153, 85)   # comment green
+BRACKETS = [(255, 215, 0), (218, 112, 214), (23, 159, 255)]  # bracket pair colours by depth
 
 # Opcode group (opcode >> 16) -> list heading
 GROUPS = {
@@ -156,12 +160,13 @@ class AutomationArea:
                     dpg.add_text("", tag="au_result")
                     dpg.add_button(label="복사", callback=lambda: dpg.set_clipboard_text(dpg.get_value("au_response")))
                 with dpg.group(horizontal=True):
-                    dpg.add_input_text(tag="au_resp_search", hint="응답에서 찾기 (키·값)", width=-170,
-                                       callback=lambda: self._render_response())
-                    dpg.add_radio_button(["트리", "텍스트"], tag="au_resp_mode", default_value="트리",
+                    dpg.add_input_text(tag="au_resp_search", hint="응답에서 찾기 (키·값)", width=-260,
+                                       callback=lambda: self._render_response(), on_enter=True)
+                    dpg.add_button(label="다음", callback=lambda: self._next_hit())
+                    dpg.add_radio_button(["코드", "원문"], tag="au_resp_mode", default_value="코드",
                                          horizontal=True, callback=lambda: self._render_response())
                 dpg.add_text("", tag="au_resp_note", color=C_FAINT)
-                with dpg.child_window(tag="au_resp_tree", border=False, height=-1, horizontal_scrollbar=True):
+                with dpg.child_window(tag="au_resp_code", border=False, height=-1, horizontal_scrollbar=True):
                     pass
                 dpg.add_input_text(tag="au_response", multiline=True, readonly=True, width=-1, height=-1, show=False)
 
@@ -333,97 +338,116 @@ class AutomationArea:
     # ---- response view --------------------------------------------------------
 
     def _render_response(self) -> None:
-        """Tree view with Dark+ colours; text view is the indented JSON. The search keeps only the branches
-        whose key or value holds the word and opens them."""
-        tree_mode = dpg.get_value("au_resp_mode") == "트리" and getattr(self, "_resp_obj", None) is not None
-        dpg.configure_item("au_resp_tree", show=tree_mode)
-        dpg.configure_item("au_response", show=not tree_mode)
-        dpg.delete_item("au_resp_tree", children_only=True)
+        """Code view: the JSON as an editor shows it (line numbers, Dark+ colours, bracket colours by depth,
+        indent guides). JSON held in a string (settings_json) is shown opened. 원문 is the plain text."""
+        obj = getattr(self, "_resp_obj", None)
+        code = dpg.get_value("au_resp_mode") == "코드" and obj is not None
+        dpg.configure_item("au_resp_code", show=code)
+        dpg.configure_item("au_response", show=not code)
+        dpg.delete_item("au_resp_code", children_only=True)
         dpg.set_value("au_resp_note", "")
-        if not tree_mode:
+        self._hit_lines: List[int] = []
+        self._hit_at = -1
+        if not code:
             return
+        lines = json_lines(obj)
+        cut = len(lines) > CODE_MAX_LINES
+        lines = lines[:CODE_MAX_LINES]
         word = dpg.get_value("au_resp_search").strip().lower()
-        self._budget = TREE_MAX_ITEMS
-        self._hits = 0
-        self._node("au_resp_tree", None, self._resp_obj, word, depth=0)
-        notes = []
+        width = len(str(len(lines)))
+        with dpg.table(parent="au_resp_code", header_row=False, clipper=True, policy=dpg.mvTable_SizingFixedFit,
+                       borders_innerV=False, pad_outerX=False):
+            dpg.add_table_column(width_fixed=True)
+            dpg.add_table_column(width_stretch=True)
+            for n, segs in enumerate(lines):
+                hit = bool(word) and word in "".join(t for t, _c in segs).lower()
+                if hit:
+                    self._hit_lines.append(n)
+                with dpg.table_row():
+                    dpg.add_text(str(n + 1).rjust(width), color=J_LINENO)
+                    with dpg.group(horizontal=True, horizontal_spacing=0):
+                        for text, colour in segs:
+                            dpg.add_text(text, color=colour)
+        notes = [f"{len(lines):,}줄"]
         if word:
-            notes.append(f"'{dpg.get_value('au_resp_search').strip()}' {self._hits}곳")
-        if self._budget <= 0:
-            notes.append(f"앞 {TREE_MAX_ITEMS}줄만 표시 · 전체는 텍스트 보기나 복사로")
+            notes.append(f"'{dpg.get_value('au_resp_search').strip()}' {len(self._hit_lines)}줄")
+        if cut:
+            notes.append(f"앞 {CODE_MAX_LINES:,}줄만 표시 · 전체는 원문 보기나 복사로")
         dpg.set_value("au_resp_note", " · ".join(notes))
+        self._paint_hits()
+        if self._hit_lines:
+            self._next_hit()
 
-    @staticmethod
-    def _matches(key: Optional[str], value: Any, word: str) -> bool:
-        if not word:
-            return True
-        if key is not None and word in str(key).lower():
-            return True
-        if isinstance(value, dict):
-            return any(AutomationArea._matches(k, v, word) for k, v in value.items())
-        if isinstance(value, list):
-            return any(AutomationArea._matches(None, v, word) for v in value)
-        return word in json.dumps(value, ensure_ascii=False).lower()
-
-    @staticmethod
-    def _embedded_json(value: Any) -> Any:
-        """A string that holds a JSON object or list (settings_json and the like), parsed; else None."""
-        if isinstance(value, str) and value[:1] in "{[" and len(value) > 1:
-            try:
-                inner = json.loads(value)
-            except ValueError:
-                return None
-            return inner if isinstance(inner, (dict, list)) else None
-        return None
-
-    def _node(self, parent: Any, key: Optional[str], value: Any, word: str, depth: int) -> None:
-        if self._budget <= 0 or not self._matches(key, value, word):
+    def _paint_hits(self) -> None:
+        table = dpg.get_item_children("au_resp_code", 1)
+        if not table:
             return
-        self._budget -= 1
-        inner = self._embedded_json(value)
-        label_key = "" if key is None else (f"[{key}]" if isinstance(key, int) else str(key))
-        if isinstance(value, (dict, list)) or inner is not None:
-            body = inner if inner is not None else value
-            count = len(body)
-            kind = ("{…}" if isinstance(body, dict) else f"[{count}]") + ("  JSON 문자열" if inner is not None else "")
-            label = f"{label_key}  {kind}" if label_key else kind
-            opened = depth < 2 or bool(word)
-            with dpg.tree_node(label=label, parent=parent, default_open=opened) as node:
-                dpg.bind_item_theme(node, self._key_theme())
-                items = body.items() if isinstance(body, dict) else enumerate(body)
-                for i, (k, v) in enumerate(items):
-                    if isinstance(body, list) and i >= TREE_LIST_MAX:
-                        dpg.add_text(f"… {count - TREE_LIST_MAX}개 더", parent=node, color=J_PUNCT)
-                        break
-                    self._node(node, k, v, word, depth + 1)
+        for n in self._hit_lines:
+            dpg.highlight_table_row(table[0], n, J_HIT_BG)
+
+    def _next_hit(self) -> None:
+        if not getattr(self, "_hit_lines", None):
             return
-        with dpg.group(horizontal=True, parent=parent, horizontal_spacing=4):
-            if label_key:
-                hit_key = bool(word) and word in label_key.lower()
-                dpg.add_text(label_key, color=J_HIT if hit_key else J_KEY)
-                dpg.add_text(":", color=J_PUNCT)
-            text, colour = self._leaf(value)
-            hit = bool(word) and word in text.lower()
-            self._hits += 1 if word and (hit or word in label_key.lower()) else 0
-            item = dpg.add_text(text, color=J_HIT if hit else colour)
-            if isinstance(value, str) and len(value) > TREE_STR_MAX:
-                with dpg.tooltip(item):
-                    dpg.add_text(f"{len(value):,}자 · 전체는 복사로", color=C_MUTED)
+        self._hit_at = (self._hit_at + 1) % len(self._hit_lines)
+        row_h = dpg.get_text_size("0")[1] + 4 if dpg.get_text_size("0") else 18
+        dpg.set_y_scroll("au_resp_code", max(0, self._hit_lines[self._hit_at] * row_h - 60))
+        word = dpg.get_value("au_resp_search").strip()
+        dpg.set_value("au_resp_note", f"'{word}' {self._hit_at + 1} / {len(self._hit_lines)}줄 "
+                      f"(줄 {self._hit_lines[self._hit_at] + 1})")
 
-    @staticmethod
-    def _leaf(value: Any) -> tuple:
-        if isinstance(value, bool) or value is None:
-            return json.dumps(value), J_LIT
-        if isinstance(value, (int, float)):
-            return json.dumps(value), J_NUM
-        text = json.dumps(value, ensure_ascii=False)
-        if len(text) > TREE_STR_MAX:
-            text = text[:TREE_STR_MAX] + "…\""
-        return text, J_STR
 
-    def _key_theme(self) -> Any:
-        if not dpg.does_item_exist("th_json_node"):
-            with dpg.theme(tag="th_json_node"):
-                with dpg.theme_component(dpg.mvTreeNode):
-                    dpg.add_theme_color(dpg.mvThemeCol_Text, J_KEY)
-        return "th_json_node"
+def _embedded_json(value: Any) -> Any:
+    """A string that holds a JSON object or list (settings_json and the like), parsed; else None."""
+    if isinstance(value, str) and value[:1] in "{[" and len(value) > 1:
+        try:
+            inner = json.loads(value)
+        except ValueError:
+            return None
+        return inner if isinstance(inner, (dict, list)) else None
+    return None
+
+
+def _scalar(value: Any) -> tuple:
+    if isinstance(value, bool) or value is None:
+        return json.dumps(value), J_LIT
+    if isinstance(value, (int, float)):
+        return json.dumps(value), J_NUM
+    text = json.dumps(value, ensure_ascii=False)
+    if len(text) > CODE_STR_MAX:
+        text = text[:CODE_STR_MAX] + "…\""
+    return text, J_STR
+
+
+def json_lines(obj: Any) -> List[List[tuple]]:
+    """The value as editor lines: each line a list of (text, colour) segments."""
+    out: List[List[tuple]] = []
+
+    def guides(depth: int) -> List[tuple]:
+        return [("│ ", J_GUIDE)] * depth
+
+    def emit(value: Any, depth: int, key: Optional[str], comma: bool) -> None:
+        head = guides(depth)
+        if key is not None:
+            head = head + [(json.dumps(key, ensure_ascii=False), J_KEY), (": ", J_PUNCT)]
+        inner = _embedded_json(value)
+        body = inner if inner is not None else value
+        tail = [(",", J_PUNCT)] if comma else []
+        if isinstance(body, (dict, list)):
+            open_b, close_b = ("{", "}") if isinstance(body, dict) else ("[", "]")
+            colour = BRACKETS[depth % len(BRACKETS)]
+            note = [("   // JSON 문자열", J_NOTE)] if inner is not None else []
+            if not body:
+                out.append(head + [(open_b + close_b, colour)] + tail + note)
+                return
+            out.append(head + [(open_b, colour)] + note)
+            items = list(body.items()) if isinstance(body, dict) else [(None, v) for v in body]
+            for i, (k, v) in enumerate(items):
+                emit(v, depth + 1, k, i < len(items) - 1)
+                if len(out) > CODE_MAX_LINES:
+                    return
+            out.append(guides(depth) + [(close_b, colour)] + tail)
+            return
+        out.append(head + [_scalar(value)] + tail)
+
+    emit(obj, 0, None, False)
+    return out
