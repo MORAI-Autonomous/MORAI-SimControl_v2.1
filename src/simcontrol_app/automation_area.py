@@ -37,7 +37,8 @@ J_STR = (206, 145, 120)
 J_NUM = (181, 206, 168)
 J_LIT = (86, 156, 214)    # true / false / null
 J_PUNCT = (150, 150, 160)
-J_HIT_BG = (90, 75, 20)
+J_HIT_BG = (70, 60, 25)       # lines that hold the search word
+J_CUR_BG = (180, 120, 20)     # the line 다음 is on
 J_GUIDE = (60, 62, 72)
 J_LINENO = (95, 97, 110)
 J_NOTE = (106, 153, 85)   # comment green
@@ -189,6 +190,8 @@ class AutomationArea:
         if key != self._ops_key:
             self._ops_key = key
             self._fill_list()
+        if getattr(self, "_scroll_pending", False):
+            self._scroll_to_hit()
 
     # ---- list -----------------------------------------------------------------
 
@@ -375,6 +378,7 @@ class AutomationArea:
                     with dpg.group(horizontal=True, horizontal_spacing=0):
                         for text, colour in segs:
                             dpg.add_text(text, color=colour)
+        self._n_lines = len(lines)
         notes = [f"{len(lines):,}줄"]
         if word:
             notes.append(f"'{dpg.get_value('au_resp_search').strip()}' {len(self._hit_lines)}줄")
@@ -403,15 +407,35 @@ class AutomationArea:
             dpg.highlight_table_row(table[0], n, J_HIT_BG)
 
     def _next_hit(self) -> None:
+        """Moves to the next hit below (wraps to the first); the current line gets the bright colour."""
         if not getattr(self, "_hit_lines", None):
             return
+        table = dpg.get_item_children("au_resp_code", 1)
+        if table and 0 <= self._hit_at < len(self._hit_lines):
+            dpg.highlight_table_row(table[0], self._hit_lines[self._hit_at], J_HIT_BG)
         self._hit_at = (self._hit_at + 1) % len(self._hit_lines)
-        size = dpg.get_text_size("0")
-        row_h = (size[1] if size else 16) + 2
-        dpg.set_y_scroll("au_resp_code", max(0, self._hit_lines[self._hit_at] * row_h - 60))
+        line = self._hit_lines[self._hit_at]
+        if table:
+            dpg.highlight_table_row(table[0], line, J_CUR_BG)
         word = dpg.get_value("au_resp_search").strip()
-        dpg.set_value("au_resp_note", f"'{word}' {self._hit_at + 1} / {len(self._hit_lines)}줄 "
-                      f"(줄 {self._hit_lines[self._hit_at] + 1})")
+        dpg.set_value("au_resp_note", f"'{word}' {self._hit_at + 1} / {len(self._hit_lines)}번째 · 줄 {line + 1} "
+                      f"(주황 줄, 다음 = 아래로)")
+        self._scroll_pending = True
+        self._scroll_to_hit()
+
+    def _scroll_to_hit(self) -> None:
+        """Scrolls the code view so the current hit sits a third down. The row height comes from the
+        scroll range, which is known only after the table has been drawn once: until then it retries on
+        the next tick."""
+        n_lines = getattr(self, "_n_lines", 0)
+        view_h = dpg.get_item_rect_size("au_resp_code")[1]
+        total = dpg.get_y_scroll_max("au_resp_code") + view_h
+        if not n_lines or total <= view_h:
+            return
+        row_h = total / n_lines
+        line = self._hit_lines[self._hit_at]
+        dpg.set_y_scroll("au_resp_code", max(0.0, min(line * row_h - view_h / 3, total - view_h)))
+        self._scroll_pending = False
 
 
 def _embedded_json(value: Any) -> Any:
