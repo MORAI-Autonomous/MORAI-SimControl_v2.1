@@ -113,6 +113,8 @@ class AutomationArea:
         self._ops_key: Optional[tuple] = None
         self._busy = False
         self._last_fields: Dict[str, Any] = {}
+        self._open: Dict[int, bool] = {}     # group -> header open, kept across list rebuilds
+        self._items: Dict[str, int] = {}     # API name -> its selectable
 
     # ---- build ----------------------------------------------------------------
 
@@ -169,6 +171,11 @@ class AutomationArea:
         return {n: o for n, o in ops.items() if (o["opcode"] >> 24) != 0}
 
     def _fill_list(self) -> None:
+        for g, tag in getattr(self, "_headers", {}).items():
+            if dpg.does_item_exist(tag):
+                self._open[g] = bool(dpg.get_value(tag))
+        self._headers: Dict[int, int] = {}
+        self._items = {}
         dpg.delete_item("au_list", children_only=True)
         ops = self._ops()
         if not ops:
@@ -184,9 +191,11 @@ class AutomationArea:
         dpg.set_value("au_count", f"{shown} / {len(ops)}개")
         for g in sorted(groups):
             label = f"{GROUPS.get(g, 'Other')}  ({len(groups[g])})"
-            with dpg.collapsing_header(label=label, parent="au_list", default_open=bool(word)):
+            with dpg.collapsing_header(label=label, parent="au_list",
+                                       default_open=bool(word) or self._open.get(g, False)) as header:
+                self._headers[g] = header
                 for name in sorted(groups[g]):
-                    dpg.add_selectable(label=("  " if is_read_only(name) else "● ") + name,
+                    self._items[name] = dpg.add_selectable(label=("  " if is_read_only(name) else "● ") + name,
                                        default_value=name == self.selected,
                                        callback=lambda s, a, u: self._select(u), user_data=name)
 
@@ -203,7 +212,9 @@ class AutomationArea:
         dpg.set_value("au_request", json.dumps(self._skeleton(op), ensure_ascii=False, indent=2))
         dpg.set_value("au_req_note", "보낸 필드는 그 값으로 적용됩니다. 바꾸지 않을 필드는 지우세요")
         dpg.bind_item_theme("au_btn_call", "th_primary" if is_read_only(name) else "th_danger")
-        self._fill_list()
+        # Only the highlight moves; rebuilding the list would fold the groups
+        for n, item in self._items.items():
+            dpg.set_value(item, n == name)
 
     def _skeleton(self, op: Dict[str, Any]) -> Dict[str, Any]:
         if not op["request_type"]:
