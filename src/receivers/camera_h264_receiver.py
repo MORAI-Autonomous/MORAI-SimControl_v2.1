@@ -50,6 +50,7 @@ class CameraH264Receiver(threading.Thread):
         self.waiting = 0
         self.decode_errors = 0
         self.mbps = 0.0
+        self.last_data = 0.0  # time of the last datagram, decodable or not
 
         self._chunk_id: Optional[int] = None
         self._chunk_total = 0
@@ -93,6 +94,7 @@ class CameraH264Receiver(threading.Thread):
                     if self.running:
                         print(f"[CameraH264Receiver] recv error: {e}")
                     break
+                self.last_data = time.time()
                 message = self._assemble(data) if self._is_chunk(data) else data
                 if message is not None and len(message) >= _HEADER_SIZE:
                     self._handle(av, codec, message)

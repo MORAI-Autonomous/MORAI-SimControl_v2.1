@@ -181,6 +181,7 @@ class CameraRtpReceiver(threading.Thread):
         self.decode_errors = 0
         self.fps = 0.0
         self.mbps = 0.0
+        self.last_data = 0.0  # time of the last datagram, decodable or not
         self._fps_t = time.time()
         self._fps_count = 0
         self._fps_bytes = 0
@@ -217,6 +218,7 @@ class CameraRtpReceiver(threading.Thread):
                     continue
                 except OSError:
                     break
+                self.last_data = time.time()
                 self._fps_bytes += len(data)
                 got = self.rtp.push(data)
                 if got is None:

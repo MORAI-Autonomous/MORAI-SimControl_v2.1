@@ -1076,6 +1076,11 @@ class ViewArea:
             # counted from the view's opening when nothing came yet.
             last = arrivals[-1] if arrivals else view.opened
             quiet = now - last > OUTPUT_CHECK_SEC
+            # Video streams can carry data that does not decode yet (frames lost, waiting for a keyframe):
+            # that is not "no signal"
+            undecoded = quiet and now - getattr(view.receiver, "last_data", 0.0) <= OUTPUT_CHECK_SEC
+            if undecoded:
+                quiet = False
             if quiet:
                 self._check_output(view, now)
             elif view.output_off:
@@ -1090,6 +1095,9 @@ class ViewArea:
                     self._post_frame(view, view.last_frame)
             if quiet:
                 dpg.set_value(view.tag("rate"), "신호 없음")
+                dpg.configure_item(view.tag("dot"), color=C_WARN)
+            elif undecoded:
+                dpg.set_value(view.tag("rate"), "키프레임 대기")
                 dpg.configure_item(view.tag("dot"), color=C_WARN)
             elif not stats or "rate" not in stats:
                 dpg.set_value(view.tag("rate"), "대기")
