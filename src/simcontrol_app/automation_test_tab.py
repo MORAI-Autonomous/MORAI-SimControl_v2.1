@@ -30,7 +30,8 @@ C_WARN = (240, 170, 60)
 
 AUTOMATION_DIR = Path(__file__).resolve().parents[2] / "automation"
 SWEEP = "sweep"
-LOG_LINES = 400
+LOG_LINES = 20_000          # whole run kept for the log view and its search
+LOG_REFRESH_SEC = 0.5
 # The node id pytest -v writes before a test runs (its outcome follows on the same line when it ends)
 # A test's node id starts its line; the test's own prints (call logs) can follow on that line and on
 # later lines, and the outcome with the percentage ends the last one.
@@ -87,6 +88,10 @@ class AutomationTestTab:
         self._stopped = False
         self._abort = ""         # pytest's "! ... !" line when the run could not start (no simulator, ...)
         self._total = 0          # pytest's "collected N items"
+        self._outputs: Dict[str, List[str]] = {}   # "area/file::test" -> what the test printed
+        self._reasons: Dict[str, str] = {}         # failed test -> one-line reason (junit.xml)
+        self._cur_id = ""
+        self._detail_key = ""    # area whose failures are open below the table
         self._current = ""       # test running now
 
     # ---- build ----------------------------------------------------------------
@@ -123,7 +128,9 @@ class AutomationTestTab:
                 for a in self.areas:
                     with dpg.table_row():
                         dpg.add_checkbox(tag=f"at_chk_{a.key}", default_value=a.key != SWEEP)
-                        dpg.add_text(a.label + ("  (전수 조사 · 오래 걸림)" if a.key == SWEEP else ""))
+                        dpg.add_selectable(label=a.label + ("  (전수 조사 · 오래 걸림)" if a.key == SWEEP else ""),
+                                           tag=f"at_name_{a.key}",
+                                           callback=lambda s, ap, u: self._pick_area(u), user_data=a.key)
                         dpg.add_text(a.key, color=C_FAINT)
                         dpg.add_text(str(a.count), color=C_MUTED)
                         dpg.add_text("", tag=f"at_state_{a.key}")
@@ -131,10 +138,20 @@ class AutomationTestTab:
                         dpg.add_text("", tag=f"at_time_{a.key}", color=C_MUTED)
                         dpg.add_button(label="실행", tag=f"at_run_{a.key}", width=-1,
                                        callback=lambda s, ap, u: self.run([u]), user_data=a.key)
-            dpg.add_text("실패", color=C_MUTED)
-            dpg.add_input_text(tag="at_failures", multiline=True, readonly=True, width=-1, height=120)
-            dpg.add_text("실행 로그", color=C_MUTED)
-            dpg.add_input_text(tag="at_log", multiline=True, readonly=True, width=-1, height=-1)
+            # Failures of the clicked area, then the picked failure's output (hidden until used)
+            with dpg.group(tag="at_detail", show=False):
+                dpg.add_text("", tag="at_detail_title", color=C_FAIL)
+                with dpg.child_window(tag="at_fail_list", height=60, border=True):
+                    pass
+                dpg.add_text("", tag="at_fail_title", color=C_TEXT, show=False)
+                dpg.add_input_text(tag="at_fail_log", multiline=True, readonly=True, width=-1, height=280,
+                                   show=False)
+            with dpg.group(horizontal=True):
+                dpg.add_text("실행 로그", color=C_MUTED)
+                dpg.add_input_text(tag="at_log_search", hint="로그에서 찾기 (맞는 줄만 표시)", width=360,
+                                   callback=lambda: self._show_log())
+                dpg.add_text("", tag="at_log_note", color=C_FAINT)
+            dpg.add_input_text(tag="at_log", multiline=True, readonly=True, width=-1, height=320)
 
     def show(self, visible: bool) -> None:
         dpg.configure_item("at_body", show=visible)
@@ -165,6 +182,9 @@ class AutomationTestTab:
         self._stopped, self._abort = False, ""
         self._total, self._current = 0, ""
         self._cur_key = self._cur_test = ""
+        self._cur_id = ""
+        self._outputs = {}
+        self._reasons = {}
         for a in self.areas:
             self._paint(a)
         self._log = [" ".join(args[1:])]
@@ -237,9 +257,12 @@ class AutomationTestTab:
         if line.startswith("results: "):
             self._results_dir = Path(line[len("results: "):].strip())
         m = RUNNING_RE.match(line)
+        started = bool(m)
         if m:
             self._on_running(m.group(1), m.group(3))
             self._cur_file = m.group(2)
+            self._cur_id = f"{m.group(1)}/{m.group(2)}::{m.group(3)}"
+            self._outputs.setdefault(self._cur_id, []).append(line)
         m = OUTCOME_RE.search(line)
         area = next((a for a in self.areas if a.key == getattr(self, "_cur_key", "")), None)
         if m and area is not None:
@@ -251,9 +274,18 @@ class AutomationTestTab:
                 area.skipped += 1
             else:
                 area.failed += 1
-                area.failures.append(f"{area.key}/{getattr(self, '_cur_file', '')}::{self._cur_test}")
+                area.failures.append(self._cur_id)
+            if self._cur_id:
+                self._outputs.setdefault(self._cur_id, []).append(line)
+            self._cur_id = ""
             self._paint(area)
-        dpg.set_value("at_log", "\n".join(self._log))
+            if self._detail_key == area.key:
+                self._fill_detail()
+        if self._cur_id and not m and not started:
+            self._outputs.setdefault(self._cur_id, []).append(line)
+        # Rewriting a long log on every line would stall the UI
+        if time.time() - getattr(self, "_log_shown", 0.0) > LOG_REFRESH_SEC:
+            self._show_log()
         self._paint_summary()
 
     def _finish(self, code: int) -> None:
@@ -268,6 +300,10 @@ class AutomationTestTab:
                 self._paint(a)
         self._set_running(False)
         self._current = ""
+        self._read_junit()
+        self._show_log()
+        if self._detail_key:
+            self._fill_detail()
         self._paint_summary(final=True)
         if self._abort:
             dpg.set_value("at_summary", f"실행 안 됨: {self._abort}")
@@ -302,8 +338,6 @@ class AutomationTestTab:
             dpg.highlight_table_row("at_table", row, ROW_RUN)
         else:
             dpg.unhighlight_table_row("at_table", row)
-        fails = [f for x in self.areas for f in x.failures]
-        dpg.set_value("at_failures", "\n".join(fails) if fails else "")
 
     def _paint_summary(self, final: bool = False) -> None:
         run = [a for a in self.areas if a.key in self._running_keys]
@@ -353,3 +387,76 @@ class AutomationTestTab:
 
     def shutdown(self) -> None:
         self.stop()
+
+    # ---- failures and log ------------------------------------------------------
+
+    def _pick_area(self, key: str) -> None:
+        dpg.set_value(f"at_name_{key}", False)  # a click opens the details; the row is not a toggle
+        self._detail_key = "" if self._detail_key == key else key
+        self._fill_detail()
+
+    def _fill_detail(self) -> None:
+        area = next((a for a in self.areas if a.key == self._detail_key), None)
+        dpg.delete_item("at_fail_list", children_only=True)
+        dpg.configure_item("at_fail_title", show=False)
+        dpg.configure_item("at_fail_log", show=False)
+        if area is None:
+            dpg.configure_item("at_detail", show=False)
+            return
+        dpg.configure_item("at_detail", show=True)
+        if not area.failures:
+            dpg.set_value("at_detail_title", f"{area.label} — 실패 없음")
+            dpg.configure_item("at_detail_title", color=C_PASS)
+            dpg.configure_item("at_fail_list", show=False)
+            return
+        dpg.set_value("at_detail_title", f"{area.label} — 실패 {len(area.failures)}  (눌러서 로그 보기)")
+        dpg.configure_item("at_detail_title", color=C_FAIL)
+        dpg.configure_item("at_fail_list", show=True, height=min(8, len(area.failures)) * 24 + 12)
+        for tid in area.failures:
+            name = tid.split("::", 1)[-1]
+            reason = self._reasons.get(tid, "")
+            dpg.add_selectable(label=f"✗ {name}" + (f"    {reason}" if reason else ""), parent="at_fail_list",
+                               callback=lambda s, ap, u: self._pick_failure(u), user_data=tid)
+
+    def _pick_failure(self, tid: str) -> None:
+        for item in dpg.get_item_children("at_fail_list", 1) or []:
+            dpg.set_value(item, dpg.get_item_user_data(item) == tid)
+        dpg.set_value("at_fail_title", tid)
+        dpg.configure_item("at_fail_title", show=True)
+        dpg.set_value("at_fail_log", "\n".join(self._outputs.get(tid, ["(출력 없음)"])))
+        dpg.configure_item("at_fail_log", show=True)
+
+    def _read_junit(self) -> None:
+        """Reason and traceback of each failed test from the run's junit.xml (pytest prints them only at the end)."""
+        import xml.etree.ElementTree as ET
+        path = self._results_dir / "junit.xml" if self._results_dir else None
+        if path is None or not path.exists():
+            return
+        try:
+            root = ET.parse(path).getroot()
+        except ET.ParseError:
+            return
+        for case in root.iter("testcase"):
+            bad = case.find("failure")
+            if bad is None:
+                bad = case.find("error")
+            if bad is None:
+                continue
+            parts = (case.get("classname") or "").split(".")   # suites.<area>.<file>
+            if len(parts) < 3:
+                continue
+            tid = f"{parts[1]}/{parts[-1]}.py::{case.get('name')}"
+            message = (bad.get("message") or "").strip().splitlines()
+            self._reasons[tid] = (message[0] if message else bad.tag)[:160]
+            self._outputs.setdefault(tid, []).extend(["", "---- 실패 내용 ----", (bad.text or "").rstrip()])
+
+    def _show_log(self) -> None:
+        self._log_shown = time.time()
+        word = dpg.get_value("at_log_search").strip().lower()
+        if not word:
+            dpg.set_value("at_log", "\n".join(self._log))
+            dpg.set_value("at_log_note", "")
+            return
+        hits = [f"{i + 1:>5}  {line}" for i, line in enumerate(self._log) if word in line.lower()]
+        dpg.set_value("at_log", "\n".join(hits))
+        dpg.set_value("at_log_note", f"{len(hits)}줄 / {len(self._log)}줄")
