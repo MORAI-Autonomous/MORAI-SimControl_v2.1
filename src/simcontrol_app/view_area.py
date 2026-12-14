@@ -51,9 +51,12 @@ WINDOW_SEC = 10.0
 CAPTURE_DIR = os.path.join(str(ROOT_DIR), "captures")
 
 TPL_RGB_BBOX = "Camera With 2D_3D Bounding Box.tmpl"
-# Camera kinds shown as images here (BBox-only streams come later)
+# Camera kinds shown as images here; BBox-only streams draw their boxes on a camera-sized canvas
+BBOX_TYPES = (stream_types.BBOX_2D, stream_types.BBOX_3D)
 CAMERA_IMAGE_TYPES = (stream_types.RGB, stream_types.RGB_RAW, stream_types.H264, stream_types.RGB_BBOX, stream_types.DEPTH,
-                      stream_types.SEMANTIC, stream_types.INSTANCE)
+                      stream_types.SEMANTIC, stream_types.INSTANCE) + BBOX_TYPES
+BOX_ONLY, BOX_ON_IMAGE = "박스만", "카메라 이미지 위"
+BOX_DEFAULT_SIZE = (1280, 720)  # until the camera's settings tell its resolution
 POINT_TYPES = (stream_types.LIDAR, stream_types.RADAR_OBJECTS, stream_types.RADAR_DETECTIONS)
 RADAR_TYPES = (stream_types.RADAR_OBJECTS, stream_types.RADAR_DETECTIONS)
 
@@ -119,6 +122,8 @@ def view_types(st: "Stream") -> List[str]:
         return list(sensor_views.VIEWS_3D)  # radar: "위" is the 2D top view with range rings
     if st.stype == stream_types.RGB_BBOX:
         return ["이미지+BBox", "이미지"]
+    if st.stype in BBOX_TYPES:
+        return [BOX_ONLY, BOX_ON_IMAGE]
     if st.is_camera:
         return ["이미지"]
     return ["필드 표"]
@@ -127,7 +132,7 @@ def view_types(st: "Stream") -> List[str]:
 def chart_types(st: "Stream") -> List[str]:
     if st.stype == stream_types.LIDAR:
         return [CHART_RATE, CHART_POINTS]
-    if st.stype in RADAR_TYPES:
+    if st.stype in RADAR_TYPES or st.stype in BBOX_TYPES:
         return [CHART_LIST, CHART_RATE]
     return [CHART_RATE]  # hiding is the header's 차트 숨기기 button
 
@@ -647,7 +652,7 @@ class ViewArea:
     def _update_chart(self, view: View, stats: Dict[str, Any]) -> None:
         """Chart part of a cell; called twice a second."""
         if view.ctype == CHART_LIST:
-            if not view.frozen and isinstance(view.receiver, sensor_views.RadarStream):
+            if not view.frozen and isinstance(view.receiver, (sensor_views.RadarStream, camera_views.BBoxStream)):
                 summary, cols, rows = view.receiver.list_table()
                 tbl = view.tag("list")
                 if cols != getattr(view, "list_cols", None):
@@ -703,6 +708,10 @@ class ViewArea:
             return sensor_views.LidarStream(st.port, st.tmpl_path, on_img)
         if t in RADAR_TYPES:
             return sensor_views.RadarStream(st.port, st.tmpl_path, t == stream_types.RADAR_DETECTIONS, on_img)
+        if t in BBOX_TYPES:
+            return camera_views.BBoxStream(st.port, st.tmpl_path or resolve_template_path(f"{st.template}.tmpl"),
+                                           t == stream_types.BBOX_3D,
+                                           lambda rows, _h, n, v=view: self._on_boxes(v, rows, n))
         if not st.is_camera:
             return MessageReceiver(st.port, st.tmpl_path, lambda m, n, v=view: self._on_message(v, m, n))
         if t == stream_types.RGB:
@@ -824,6 +833,53 @@ class ViewArea:
                     cut += 1
                 text = "…" + full[cut:]
             dpg.set_value(tag, text)
+
+    def _camera_info(self, view: View) -> Dict[str, Any]:
+        """Resolution and intrinsics of the stream's camera (GetEntitySettings, asked once in the background)."""
+        info = getattr(view, "cam_info", None)
+        if info is not None:
+            return info
+        view.cam_info = {}  # type: ignore[attr-defined]
+        cams = view.stream.entities
+
+        def work() -> None:
+            for cam in cams:
+                try:
+                    cfg = self._call("GetEntitySettings", entity_id=cam).get("sensor_config") or {}
+                    st = json.loads(cfg.get("settings_json") or "{}")
+                except Exception:
+                    continue
+                w, h = int(st.get("resolutionX", 0)), int(st.get("resolutionY", 0))
+                if w > 0 and h > 0:
+                    view.cam_info = {"w": w, "h": h, "focal": float(st.get("focalLength", 0)),  # type: ignore[attr-defined]
+                                     "cx": float(st.get("principalPointX", w / 2)),
+                                     "cy": float(st.get("principalPointY", h / 2))}
+                    return
+        if cams and self._is_connected():
+            threading.Thread(target=work, daemon=True).start()
+        return view.cam_info  # type: ignore[attr-defined]
+
+    def _on_boxes(self, view: View, rows: list, size: int) -> None:
+        cam = self._camera_info(view)
+        w, h = cam.get("w", BOX_DEFAULT_SIZE[0]), cam.get("h", BOX_DEFAULT_SIZE[1])
+        canvas = None
+        if view.vtype == BOX_ON_IMAGE:
+            # The latest picture of another open view of the same camera; not frame-matched
+            src = next((v.last_frame for v in self.views
+                        if v is not None and v is not view and v.last_frame is not None and v.stream.is_camera
+                        and v.stream.stype not in BBOX_TYPES and set(v.stream.entities) & set(view.stream.entities)),
+                       None)
+            if src is not None:
+                canvas = cv2.resize(src, (w, h)) if src.shape[1] != w or src.shape[0] != h else src.copy()
+        if canvas is None:
+            canvas = np.full((h, w, 3), camera_views.BOX_BG, dtype=np.uint8)
+        drawn = view.receiver.draw(canvas, rows, cam)
+        extra = f"박스 {len(rows)}" + (f" · 그림 {drawn}" if drawn != len(rows) else "")
+        if view.vtype == BOX_ON_IMAGE and canvas is not None and not any(
+                v is not None and v is not view and v.stream.is_camera and v.stream.stype not in BBOX_TYPES
+                and set(v.stream.entities) & set(view.stream.entities) for v in self.views):
+            extra += " · 같은 카메라 이미지 뷰를 여세요"
+        self._on_frame(view, canvas, extra)
 
     def _on_bbox(self, view: View, packet: dict) -> None:
         frame = packet.get("frame")
