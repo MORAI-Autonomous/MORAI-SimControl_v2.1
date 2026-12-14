@@ -19,6 +19,7 @@ import dearpygui.dearpygui as dpg
 import numpy as np
 
 from receivers.camera_h264_receiver import CameraH264Receiver
+from receivers.camera_rtp_receiver import CameraRtpReceiver
 from receivers.camera_receiver import CameraReceiver
 from receivers.camera_sensor_receiver import CameraSensorReceiver, draw_bbox_overlays
 from simcontrol_app import log_store
@@ -53,7 +54,7 @@ CAPTURE_DIR = os.path.join(str(ROOT_DIR), "captures")
 TPL_RGB_BBOX = "Camera With 2D_3D Bounding Box.tmpl"
 # Camera kinds shown as images here; BBox-only streams draw their boxes on a camera-sized canvas
 BBOX_TYPES = (stream_types.BBOX_2D, stream_types.BBOX_3D)
-CAMERA_IMAGE_TYPES = (stream_types.RGB, stream_types.RGB_RAW, stream_types.H264, stream_types.RGB_BBOX, stream_types.DEPTH,
+CAMERA_IMAGE_TYPES = (stream_types.RGB, stream_types.RGB_RAW, stream_types.H264, stream_types.RTP_VIDEO, stream_types.RGB_BBOX, stream_types.DEPTH,
                       stream_types.SEMANTIC, stream_types.INSTANCE) + BBOX_TYPES
 BOX_ONLY, BOX_ON_IMAGE = "박스만", "카메라 이미지 위"
 BOX_DEFAULT_SIZE = (1280, 720)  # until the camera's settings tell its resolution
@@ -88,7 +89,7 @@ class Stream:
     @property
     def stype(self) -> str:
         """What the stream carries, from its template's fields (stream_types constants)."""
-        return stream_types.classify(self.tmpl_path)
+        return stream_types.type_of(self.template)
 
     @property
     def kind(self) -> str:
@@ -722,6 +723,10 @@ class ViewArea:
         if t == stream_types.H264:
             return CameraH264Receiver(ip="0.0.0.0", port=st.port,
                                       on_frame=lambda f, info, v=view: self._on_frame(v, f, ""))
+        if t == stream_types.RTP_VIDEO:
+            return CameraRtpReceiver(ip="0.0.0.0", port=st.port, on_frame=lambda f, info, v=view: self._on_frame(
+                v, f, f"{info['codec']} · {info['width']}x{info['height']} · {info['mbps']:.1f} Mbps"
+                      + (f" · 손실 {info['lost']}" if info['lost'] else "")))
         if t == stream_types.DEPTH:
             # The depth map becomes an image only when the view draws it
             return camera_views.DepthStream(
