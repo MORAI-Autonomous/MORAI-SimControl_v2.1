@@ -67,19 +67,35 @@ def test_near_point(client, at):
     assert_on_lane(client, find(client, near_point={"point": {"location": at}}))
 
 
-def test_in_view_matches_near_point(client, at):
-    """in_view 는 화면 가운데 지점의 near_point 와 같은 차선을 준다."""
+def test_in_view_point_by_default(client, at):
+    """in_view 는 기본(POINT)으로 화면 가운데 지점을 그대로 주고, 차선 필드는 없다 (MSVM-3051)."""
+    hit = client.call("GetViewpoint").get("center", {})
+    if not hit.get("hit"):
+        pytest.skip("the main camera looks at nothing")
+    view = find(client, in_view={})
+    assert not view.get("link_id")
+    assert dist(xy(view["pose"]["location"]), xy(hit["location"])) < 0.5
+
+
+def test_in_view_lane_matches_near_point(client, at):
+    """in_view 를 LANE 으로 주면 화면 가운데 지점의 near_point 와 같은 차선을 준다."""
     hit = client.call("GetViewpoint").get("center", {})
     if not hit.get("hit"):
         pytest.skip("the main camera looks at nothing")
     near = find(client, near_point={"point": {"location": hit["location"]}})
-    view = find(client, in_view={})
+    view = call_or_skip_placement(lambda: find(client, in_view={"target": "PLACEMENT_TARGET_LANE"}))
     assert view.get("link_id") == near.get("link_id")
 
 
+def test_in_view_lane_number_needs_lane_target(client, at):
+    """in_view 의 lane_number 는 LANE 에서만 쓸 수 있어, POINT(기본) 와 함께 주면 MALFORMED_REQUEST 로 거절한다."""
+    expect_error(lambda: find(client, in_view={"lane_number": 1}), "MALFORMED_REQUEST")
+
+
 def test_in_view_lane_1(client, at):
-    """in_view 에 차선 번호 1 을 주면 교차로 밖의 1 차선 위 자리를 준다."""
-    place = call_or_skip_placement(lambda: find(client, in_view={"lane_number": 1}))
+    """in_view 를 LANE·차선 번호 1 로 주면 교차로 밖의 1 차선 위 자리를 준다."""
+    place = call_or_skip_placement(
+        lambda: find(client, in_view={"target": "PLACEMENT_TARGET_LANE", "lane_number": 1}))
     assert place.get("lane_number") == 1
     assert not place.get("junction_id")
     assert_on_lane(client, place)
