@@ -97,6 +97,7 @@ class AutomationTestTab:
         self._detail_key = ""    # area whose failures are open under its row
         self._open_fail = ""     # failure whose log is open under it
         self._fail_log_h = 0
+        self.split = 0.6         # share of the list in the space under the progress bar (drag the bar)
         self._current = ""       # test running now
 
     # ---- build ----------------------------------------------------------------
@@ -138,6 +139,9 @@ class AutomationTestTab:
                         dpg.add_button(label="실행", tag=f"at_run_{a.key}", width=-1,
                                        callback=lambda s, ap, u: self.run([u]), user_data=a.key)
                     dpg.add_group(tag=f"at_det_{a.key}", indent=36, show=False)
+            dpg.add_button(tag="at_split", label="", width=-1, height=6)
+            with dpg.tooltip("at_split"):
+                dpg.add_text("끌어서 목록·로그 크기 조절")
             with dpg.group(horizontal=True):
                 dpg.add_text("실행 로그", color=C_MUTED)
                 dpg.add_input_text(tag="at_log_search", hint="로그에서 찾기 (맞는 줄만 표시)", width=360,
@@ -164,20 +168,30 @@ class AutomationTestTab:
         self._relayout()
 
     def _relayout(self) -> None:
-        """List as tall as its rows and open details (up to 65 %); the run log fills the rest to the bottom."""
+        """List and run log share the space under the progress bar by the dragged split."""
         height = getattr(self, "_height", 0)
         if not height or not dpg.does_item_exist("at_list"):
             return
-        top = 200   # buttons, warning, summary, progress, now, column header
-        rows = len(self.areas) * 32
-        for a in self.areas:
-            if a.key == self._detail_key:
-                rows += 30 + max(1, len(a.failures)) * 26
-                if self._open_fail:
-                    rows += self._fail_log_h + 30
-        list_h = max(120, min(rows + 8, int((height - top) * 0.65)))
+        room = max(240, height - 200 - 50)   # minus buttons..column header, minus bar and log header
+        list_h = int(room * self.split)
         dpg.configure_item("at_list", height=list_h)
-        dpg.configure_item("at_log", height=max(120, height - top - list_h - 40))
+        dpg.configure_item("at_log", height=room - list_h)
+
+    def tick(self) -> None:
+        # The bar's own press is not reliable in the main loop: track the mouse instead
+        down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
+        if down and not getattr(self, "_dragging", False) and dpg.is_item_hovered("at_split"):
+            self._dragging = True
+            self._drag_from = (dpg.get_mouse_pos(local=False)[1], self.split)
+        elif not down:
+            self._dragging = False
+        if getattr(self, "_dragging", False):
+            room = max(240, getattr(self, "_height", 0) - 250)
+            y0, split0 = self._drag_from
+            split = min(0.85, max(0.15, split0 + (dpg.get_mouse_pos(local=False)[1] - y0) / room))
+            if abs(split - self.split) > 0.002:
+                self.split = split
+                self._relayout()
 
     def show(self, visible: bool) -> None:
         dpg.configure_item("at_body", show=visible)

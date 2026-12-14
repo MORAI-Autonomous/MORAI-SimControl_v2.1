@@ -234,6 +234,7 @@ class AutomationArea:
     def tick(self, shown: bool) -> None:
         if not shown:
             return
+        self.tests.tick()
         client = self._get_client()
         key = (id(client), len(getattr(client, "opcodes", {}) or {})) if client is not None else None
         if key != self._ops_key:
@@ -307,6 +308,7 @@ class AutomationArea:
             "resp_search": dpg.get_value("au_resp_search"),
             "mode": dpg.get_value("au_resp_mode"),
             "split": round(self.split, 3),
+            "test_split": round(self.tests.split, 3),
             "tab": self.tab,
             # Requests only: responses can be megabytes (images)
             "history": [{"op": c.op, "request": c.request, "ok": c.ok, "ms": c.ms, "at": c.at}
@@ -318,6 +320,8 @@ class AutomationArea:
         if not state:
             return
         self.split = float(state.get("split", 0.5))
+        self.tests.split = float(state.get("test_split", self.tests.split))
+        self.tests._relayout()
         self._set_tab(state.get("tab", "test"))
         self._apply_split()
         dpg.set_value("au_search", state.get("search", ""))
