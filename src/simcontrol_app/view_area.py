@@ -8,7 +8,6 @@ listed but cannot be added yet.
 
 import os
 import json
-import re
 import threading
 import time
 from collections import deque
@@ -324,6 +323,9 @@ class ViewArea:
                         dpg.add_button(label="뷰 닫기", width=-1, callback=lambda: self.close_view(self.selected))
         # The inspector is a property panel on the far right, full height of the area.
         dpg.move_item("va_inspect", parent="va_outer")
+        with dpg.viewport_drawlist(front=True):
+            dpg.draw_rectangle((0, 0), (0, 0), tag="va_dropbar", color=(255, 200, 60), fill=(255, 200, 60),
+                               show=False)
         self._set_layout("2x2")
 
     def _build_kv_inputs(self) -> None:
@@ -434,12 +436,10 @@ class ViewArea:
             v.receiver.reset_camera()
 
     def _build_view_frame(self, i: int) -> None:
-        with dpg.child_window(tag=f"view{i}_box", width=420, height=280, border=True, show=False,
-                              drop_callback=lambda s, a, u: self._drop_view(a, s), payload_type="va_view"):
+        with dpg.child_window(tag=f"view{i}_box", width=420, height=280, border=True, show=False):
             with dpg.group(horizontal=True):
-                dpg.add_button(tag=f"view{i}_title", label="-", callback=lambda s, a, u: self.select(u), user_data=i,
-                               drop_callback=lambda s, a, u: self._drop_view(a, s), payload_type="va_view")
-                # Drag the title onto another view to put this view in its place
+                dpg.add_button(tag=f"view{i}_title", label="-", callback=lambda s, a, u: self.select(u), user_data=i)
+                # Drag the title between two views to move it there (a bar shows where; _tick_view_drag)
                 with dpg.drag_payload(parent=f"view{i}_title", drag_data=i, payload_type="va_view"):
                     dpg.add_text("", tag=f"view{i}_dragname")
                 dpg.add_text("●", tag=f"view{i}_dot", color=C_FAINT)
@@ -450,8 +450,7 @@ class ViewArea:
                               callback=lambda s, a, u: self._set_vtype(u, a), user_data=i)
                 dpg.add_button(tag=f"view{i}_cbtn", label="차트 숨기기",
                                callback=lambda s, a, u: self._toggle_chart(u), user_data=i)
-            dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225,
-                          drop_callback=lambda s, a, u: self._drop_view(a, s), payload_type="va_view")
+            dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225)
             with dpg.table(tag=f"view{i}_tbl", header_row=True, row_background=True, scrollY=True,
                            policy=dpg.mvTable_SizingStretchProp, height=225, show=False):
                 dpg.add_table_column(label="필드", init_width_or_weight=NAME_COL_SHARE)
@@ -492,25 +491,68 @@ class ViewArea:
         open_slots = [i for i, v in enumerate(self.views) if v]
         return sorted(open_slots, key=lambda i: order.index(i) if i in order else len(order) + i)
 
-    def _drop_view(self, src: Any, target: Any) -> None:
-        """Put the dragged view where the target view is; the views between shift by one.
-
-        The target slot comes from the drop item's tag (view3_box, view3_title, view3_img): with manual
-        callback management DearPyGui passes user_data as None to drop callbacks.
-        """
-        alias = dpg.get_item_alias(target) if isinstance(target, int) else str(target)
-        m = re.match(r"view(\d+)_", alias or "")
-        dst = int(m.group(1)) if m else None
-        if not isinstance(src, int) or dst is None or src == dst:
-            return
+    def _move_view(self, src: int, to: int) -> None:
+        """Move view src to position to among the shown order (counted before src is taken out)."""
         order = self._ordered_slots()
-        if src not in order or dst not in order:
+        if src not in order:
             return
-        to = order.index(dst)
+        at = order.index(src)
         order.remove(src)
-        order.insert(to, src)
+        order.insert(to - 1 if to > at else to, src)
         self._order = order
         self._apply_views()
+
+    def _view_boxes(self) -> List[tuple]:
+        """(slot, x0, y0, x1, y1) of the shown views. Child windows report no rectangle, so each box is
+        placed from its title button (top-left, inside the box padding) and the size the layout gave it."""
+        w, h = getattr(self, "_box_size", (0, 0))
+        out = []
+        for slot in self._ordered_slots():
+            tag = f"view{slot}_title"
+            if not dpg.is_item_shown(f"view{slot}_box") or not dpg.is_item_visible(tag):
+                continue
+            x, y = dpg.get_item_rect_min(tag)
+            out.append((slot, x - 8, y - 8, x - 8 + w, y - 8 + h))
+        return out
+
+    def _tick_view_drag(self) -> None:
+        """Dragging a view title shows a bar in the gap where the view would go; release drops it there."""
+        down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
+        mx, my = dpg.get_mouse_pos(local=False)
+        drag = getattr(self, "_vdrag", None)
+        if down and drag is None and not getattr(self, "_vdrag_down", False):
+            hit = next((i for i in range(MAX_VIEWS) if self.views[i] and dpg.is_item_hovered(f"view{i}_title")), None)
+            self._vdrag = {"src": hit, "from": (mx, my), "to": None} if hit is not None else None
+        self._vdrag_down = down
+        drag = getattr(self, "_vdrag", None)
+        if drag is None:
+            return
+        if down:
+            fx, fy = drag["from"]
+            if abs(mx - fx) + abs(my - fy) < 6:
+                return  # a click, not a drag yet
+            boxes = self._view_boxes()
+            order = [b[0] for b in boxes]
+            hit = next((b for b in boxes if b[1] <= mx < b[3] and b[2] <= my < b[4]), None)
+            bar = None
+            if hit:
+                slot, x0, y0, x1, y1 = hit
+                after = mx >= (x0 + x1) / 2
+                drag["to"] = order.index(slot) + (1 if after else 0)
+                x = x1 + 4 if after else x0 - 4
+                bar = ((x - 3, y0), (x + 3, y1))
+            else:
+                drag["to"] = None
+            if bar and drag["to"] not in (order.index(drag["src"]), order.index(drag["src"]) + 1):
+                dpg.configure_item("va_dropbar", pmin=bar[0], pmax=bar[1], show=True)
+            else:
+                dpg.configure_item("va_dropbar", show=False)
+            return
+        # Released
+        dpg.configure_item("va_dropbar", show=False)
+        self._vdrag = None
+        if drag["to"] is not None:
+            self._move_view(drag["src"], drag["to"])
 
     def export_state(self) -> Dict[str, Any]:
         views = []
@@ -1272,6 +1314,7 @@ class ViewArea:
         grid_h = left_h - 60 - sources_h
         box_w = int((grid_w - 24 - 8 * (cols - 1)) / cols)
         box_h = int(max(160, (grid_h - 8 * (rows - 1)) / rows))
+        self._box_size = (box_w, box_h)
         inner_w = max(40, box_w - 20)
         inner_h = max(80, box_h - 56)
         # Rebuild row grouping: slot boxes live in fixed rows; move them to match the layout.
@@ -1362,6 +1405,7 @@ class ViewArea:
         """Called once per frame from the UI loop; refreshes rates and the inspector twice a second."""
         self._tick_split()
         self._tick_src_click()
+        self._tick_view_drag()
         now = time.monotonic()
         if now - self._last_inspect < 0.5:
             return
