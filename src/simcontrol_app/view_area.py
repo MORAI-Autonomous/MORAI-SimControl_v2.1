@@ -433,9 +433,14 @@ class ViewArea:
             v.receiver.reset_camera()
 
     def _build_view_frame(self, i: int) -> None:
-        with dpg.child_window(tag=f"view{i}_box", width=420, height=280, border=True, show=False):
+        with dpg.child_window(tag=f"view{i}_box", width=420, height=280, border=True, show=False,
+                              drop_callback=lambda s, a, u: self._drop_view(a, u), payload_type="va_view", user_data=i):
             with dpg.group(horizontal=True):
-                dpg.add_button(tag=f"view{i}_title", label="-", callback=lambda s, a, u: self.select(u), user_data=i)
+                dpg.add_button(tag=f"view{i}_title", label="-", callback=lambda s, a, u: self.select(u), user_data=i,
+                               drop_callback=lambda s, a, u: self._drop_view(a, u), payload_type="va_view")
+                # Drag the title onto another view to put this view in its place
+                with dpg.drag_payload(parent=f"view{i}_title", drag_data=i, payload_type="va_view"):
+                    dpg.add_text("", tag=f"view{i}_dragname")
                 dpg.add_text("●", tag=f"view{i}_dot", color=C_FAINT)
                 dpg.add_text("-", tag=f"view{i}_rate", color=C_MUTED)
                 dpg.add_spacer(width=12)
@@ -444,7 +449,8 @@ class ViewArea:
                               callback=lambda s, a, u: self._set_vtype(u, a), user_data=i)
                 dpg.add_button(tag=f"view{i}_cbtn", label="차트 숨기기",
                                callback=lambda s, a, u: self._toggle_chart(u), user_data=i)
-            dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225)
+            dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225,
+                          drop_callback=lambda s, a, u: self._drop_view(a, u), payload_type="va_view", user_data=i)
             with dpg.table(tag=f"view{i}_tbl", header_row=True, row_background=True, scrollY=True,
                            policy=dpg.mvTable_SizingStretchProp, height=225, show=False):
                 dpg.add_table_column(label="필드", init_width_or_weight=NAME_COL_SHARE)
@@ -479,9 +485,28 @@ class ViewArea:
     # Receiver options kept per view (LiDAR / depth / radar display settings)
     RX_OPTIONS = ("range_m", "color", "max_points", "scale", "max_m", "range_choice")
 
+    def _ordered_slots(self) -> List[int]:
+        """Open view slots in display order (dragging a title reorders them)."""
+        order = getattr(self, "_order", [])
+        open_slots = [i for i, v in enumerate(self.views) if v]
+        return sorted(open_slots, key=lambda i: order.index(i) if i in order else len(order) + i)
+
+    def _drop_view(self, src: Any, dst: Any) -> None:
+        """Put the dragged view where the target view is; the views between shift by one."""
+        if not isinstance(src, int) or not isinstance(dst, int) or src == dst:
+            return
+        order = self._ordered_slots()
+        if src not in order or dst not in order:
+            return
+        to = order.index(dst)
+        order.remove(src)
+        order.insert(to, src)
+        self._order = order
+        self._apply_views()
+
     def export_state(self) -> Dict[str, Any]:
         views = []
-        for v in self.views:
+        for v in (self.views[i] for i in self._ordered_slots()):
             if v is None:
                 continue
             rx = {k: getattr(v.receiver, k) for k in self.RX_OPTIONS
@@ -807,6 +832,8 @@ class ViewArea:
             log_store.error("보기", f"{stream.name} 수신 시작 실패 (포트 {stream.port}): {exc}")
             return
         self.views[slot] = view
+        self._order = [i for i in self._ordered_slots() if i != slot] + [slot]  # a new view goes last
+        dpg.set_value(f"view{slot}_dragname", stream.name)
         vts, cts = view_types(stream), chart_types(stream)
         view.vtype, view.ctype = vts[0], cts[0]
         if isinstance(view.receiver, sensor_views.RadarStream):
@@ -1203,7 +1230,7 @@ class ViewArea:
         self._apply_views()
 
     def _apply_views(self) -> None:
-        open_slots = [i for i, v in enumerate(self.views) if v]
+        open_slots = self._ordered_slots()
         if self.layout == "1":
             shown = [self.selected] if self.selected is not None else []
             cols = 1
