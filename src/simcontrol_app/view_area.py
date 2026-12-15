@@ -8,6 +8,7 @@ listed but cannot be added yet.
 
 import os
 import json
+import re
 import threading
 import time
 from collections import deque
@@ -434,10 +435,10 @@ class ViewArea:
 
     def _build_view_frame(self, i: int) -> None:
         with dpg.child_window(tag=f"view{i}_box", width=420, height=280, border=True, show=False,
-                              drop_callback=lambda s, a, u: self._drop_view(a, u), payload_type="va_view", user_data=i):
+                              drop_callback=lambda s, a, u: self._drop_view(a, s), payload_type="va_view"):
             with dpg.group(horizontal=True):
                 dpg.add_button(tag=f"view{i}_title", label="-", callback=lambda s, a, u: self.select(u), user_data=i,
-                               drop_callback=lambda s, a, u: self._drop_view(a, u), payload_type="va_view")
+                               drop_callback=lambda s, a, u: self._drop_view(a, s), payload_type="va_view")
                 # Drag the title onto another view to put this view in its place
                 with dpg.drag_payload(parent=f"view{i}_title", drag_data=i, payload_type="va_view"):
                     dpg.add_text("", tag=f"view{i}_dragname")
@@ -450,7 +451,7 @@ class ViewArea:
                 dpg.add_button(tag=f"view{i}_cbtn", label="차트 숨기기",
                                callback=lambda s, a, u: self._toggle_chart(u), user_data=i)
             dpg.add_image(f"view{i}_tex", tag=f"view{i}_img", width=400, height=225,
-                          drop_callback=lambda s, a, u: self._drop_view(a, u), payload_type="va_view", user_data=i)
+                          drop_callback=lambda s, a, u: self._drop_view(a, s), payload_type="va_view")
             with dpg.table(tag=f"view{i}_tbl", header_row=True, row_background=True, scrollY=True,
                            policy=dpg.mvTable_SizingStretchProp, height=225, show=False):
                 dpg.add_table_column(label="필드", init_width_or_weight=NAME_COL_SHARE)
@@ -491,9 +492,16 @@ class ViewArea:
         open_slots = [i for i, v in enumerate(self.views) if v]
         return sorted(open_slots, key=lambda i: order.index(i) if i in order else len(order) + i)
 
-    def _drop_view(self, src: Any, dst: Any) -> None:
-        """Put the dragged view where the target view is; the views between shift by one."""
-        if not isinstance(src, int) or not isinstance(dst, int) or src == dst:
+    def _drop_view(self, src: Any, target: Any) -> None:
+        """Put the dragged view where the target view is; the views between shift by one.
+
+        The target slot comes from the drop item's tag (view3_box, view3_title, view3_img): with manual
+        callback management DearPyGui passes user_data as None to drop callbacks.
+        """
+        alias = dpg.get_item_alias(target) if isinstance(target, int) else str(target)
+        m = re.match(r"view(\d+)_", alias or "")
+        dst = int(m.group(1)) if m else None
+        if not isinstance(src, int) or dst is None or src == dst:
             return
         order = self._ordered_slots()
         if src not in order or dst not in order:
@@ -595,11 +603,13 @@ class ViewArea:
                 got = self._call("GetNetworkTemplates", include_content=True, names=names).get("templates", [])
                 kept = stream_types.use_simulator_templates(got)
                 odd = [n for n in names if stream_types.differs_from_local(n)]
-                ui_queue.post(lambda k=kept, o=odd: (
-                    log_store.info("보기", f"시뮬레이터 템플릿 {k}개 사용"),
-                    o and log_store.warn("보기", f"로컬 템플릿과 필드가 다름: {', '.join(o)} (시뮬레이터 것을 사용)")))
+                if not quiet:  # the 5 s background check would repeat this line
+                    ui_queue.post(lambda k=kept, o=odd: (
+                        log_store.info("보기", f"시뮬레이터 템플릿 {k}개 사용"),
+                        o and log_store.warn("보기", f"로컬 템플릿과 필드가 다름: {', '.join(o)} (시뮬레이터 것을 사용)")))
             except Exception as exc:
-                ui_queue.post(lambda e=exc: log_store.info("보기", f"시뮬레이터 템플릿 원문 없음, 로컬 파일 사용 ({e})"))
+                if not quiet:
+                    ui_queue.post(lambda e=exc: log_store.info("보기", f"시뮬레이터 템플릿 원문 없음, 로컬 파일 사용 ({e})"))
             out = []
             for n in nets:
                 if n.get("direction") != "NETWORK_DIRECTION_SEND" or n.get("protocol") != "NETWORK_PROTOCOL_UDP":
