@@ -1284,10 +1284,12 @@ class ViewArea:
         self._src_mouse_down = down
         if not pressed or not self._src_cells or not dpg.is_item_shown("va_sources"):
             return
-        # Hover tests miss here (the table scrolls in its own child window): compare with the list's box
+        # Hover tests miss here (the table scrolls in its own child window), and child windows report no
+        # rectangle (KeyError 'rect_min'). The drag bar right under the list spans its width, so its
+        # rectangle gives the list's left and right edges and its bottom.
         mx, y = dpg.get_mouse_pos(local=False)
-        (x0, y0), (w, h) = dpg.get_item_rect_min("va_sources"), dpg.get_item_rect_size("va_sources")
-        if not (x0 <= mx < x0 + w - 16 and y0 <= y < y0 + h):  # 16: leave the scroll bar alone
+        (bx0, by0), (bx1, _by1) = dpg.get_item_rect_min("va_split"), dpg.get_item_rect_max("va_split")
+        if not (bx0 <= mx < bx1 - 16 and y < by0):  # 16: leave the scroll bar alone
             return
         tops = []
         for name, c in self._src_cells.items():
