@@ -30,8 +30,19 @@ SPACING_M = 1.0             # path points are resampled to this spacing
 AHEAD_M = 1500.0            # map path: build this far ahead ...
 EXTEND_LEFT_M = 400.0       # ... and extend when less than this is left
 LOCAL_PATH = 50
-VELOCITY_WINDOW = 25
-ROAD_FRICTION = 1.0
+LAT_ACCEL = 2.5             # m/s2 allowed in curves: v = sqrt(LAT_ACCEL / curvature)
+DECEL = 2.0                 # m/s2 planned braking, so the speed drops before a curve, not in it
+CURVE_SPAN_M = 6.0          # curvature from points this far either side
+MIN_CURVE_KPH = 10.0
+# Gap keeping: the nearest vehicle on the path ahead (simulator ground truth, not sensors)
+LEAD_POLL_S = 0.2           # ListEntities rate
+LEAD_RANGE_M = 80.0         # look this far along the path
+LEAD_LANE_HALF_M = 2.0      # a vehicle counts when this close to the path
+VEHICLE_LENGTH_M = 4.8      # centre-to-centre distance minus this = bumper gap
+STOP_GAP_M = 5.0            # gap kept when stopped behind
+TIME_GAP_S = 1.5            # extra gap per m/s of own speed
+GAP_GAIN = 0.3              # m/s of speed per m of gap error
+MIN_LFD_M = 5.0            # Pure Pursuit look-ahead floor
 
 Call = Callable[..., Dict[str, Any]]
 
@@ -47,6 +58,42 @@ def _resample(points: List[Tuple[float, float]], spacing: float = SPACING_M) -> 
     if points:
         out.append(points[-1])
     return out
+
+
+def speed_profile(points: List[Tuple[float, float]], max_mps: float, closed: bool) -> List[float]:
+    """Speed per point: curve limit from the lateral acceleration, then a backward pass so the
+    vehicle brakes at DECEL ahead of each curve (and ahead of the end of an open path)."""
+    n = len(points)
+    if n == 0:
+        return []
+    k = max(1, int(round(CURVE_SPAN_M / SPACING_M)))
+    floor = min(max_mps, MIN_CURVE_KPH / 3.6)
+    v = [max_mps] * n
+    for i in range(n):
+        a, c = i - k, i + k
+        if closed:
+            a, c = a % n, c % n
+        elif a < 0 or c >= n:
+            continue
+        (x0, y0), (x1, y1), (x2, y2) = points[a], points[i], points[c]
+        # curvature of the circle through three points: 4 * area / (product of the sides)
+        cross = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+        sides = math.hypot(x1 - x0, y1 - y0) * math.hypot(x2 - x1, y2 - y1) * math.hypot(x2 - x0, y2 - y0)
+        if sides <= 1e-9:
+            continue
+        curv = 2.0 * abs(cross) / sides
+        if curv > 1e-6:
+            v[i] = max(floor, min(max_mps, math.sqrt(LAT_ACCEL / curv)))
+    if not closed:
+        for i in range(max(0, n - 10), n):
+            v[i] = 0.0
+    # backward pass (twice round a closed path so the wrap is covered)
+    passes = 2 if closed else 1
+    for _ in range(passes):
+        for i in range(n - 2, -1, -1) if not closed else range(n - 1, -1, -1):
+            j = (i + 1) % n
+            v[i] = min(v[i], math.sqrt(v[j] * v[j] + 2.0 * DECEL * SPACING_M))
+    return v
 
 
 def _heading(points: List[Tuple[float, float]], at_end: bool) -> float:
@@ -160,6 +207,10 @@ class PathFollower:
         self.progress_m = 0.0
         self.path_m = 0.0
         self.path_xy: List[Tuple[float, float]] = []
+        self.lead_id = ""
+        self.lead_gap_m: Optional[float] = None
+        self._lead: Optional[Tuple[str, float, float]] = None   # id, gap, speed
+        self._lead_at = 0.0
 
     # ---- lifecycle --------------------------------------------------------------
 
@@ -192,11 +243,10 @@ class PathFollower:
 
     def _rebuild_profile(self) -> None:
         manager = self._manager
-        if manager is None or len(manager.path) < 2 * VELOCITY_WINDOW + 10:
-            if manager is not None:
-                manager.velocity_profile = [self.max_kph / 3.6] * len(manager.path)
+        if manager is None:
             return
-        manager.set_velocity_profile(self.max_kph, ROAD_FRICTION, VELOCITY_WINDOW)
+        manager.velocity_profile = speed_profile([(p.x, p.y) for p in manager.path], self.max_kph / 3.6,
+                                                 self._closed)
 
     def _build_path(self, st: Dict[str, Any]) -> None:
         loc = st.get("transform", {}).get("location", {})
@@ -224,12 +274,62 @@ class PathFollower:
         if route.extend(AHEAD_M):
             self._make_manager(route.points, keep_wp=manager._last_wp - cut)
 
+    # ---- lead vehicle -------------------------------------------------------------
+
+    def _find_lead(self, speed: float) -> Optional[Tuple[str, float, float]]:
+        """(id, bumper gap m, speed m/s) of the nearest vehicle on the path ahead, refreshed at LEAD_POLL_S."""
+        now = time.monotonic()
+        if now - self._lead_at < LEAD_POLL_S:
+            return self._lead
+        self._lead_at = now
+        manager = self._manager
+        path = manager.path
+        n = len(path)
+        start = manager._last_wp
+        steps = int(LEAD_RANGE_M / SPACING_M)
+        best: Optional[Tuple[str, float]] = None
+        for ent in self._call("ListEntities").get("entities", []):
+            eid = ent.get("entity_id", "")
+            if eid == self.entity_id or ent.get("type") != "ENTITY_TYPE_VEHICLE":
+                continue
+            loc = ent.get("transform", {}).get("location", {})
+            ex, ey = loc.get("x", 0.0), loc.get("y", 0.0)
+            near_i, near_d = -1, LEAD_LANE_HALF_M * LEAD_LANE_HALF_M
+            for k in range(1, steps + 1):
+                i = start + k
+                if self._closed:
+                    i %= n
+                elif i >= n:
+                    break
+                d = (path[i].x - ex) ** 2 + (path[i].y - ey) ** 2
+                if d < near_d:
+                    near_i, near_d = k, d
+            if near_i < 0:
+                continue
+            gap = near_i * SPACING_M - VEHICLE_LENGTH_M
+            if best is None or gap < best[1]:
+                best = (eid, gap)
+        if best is None:
+            self._lead = None
+        else:
+            lead_speed = float(self._call("GetEntityState", entity_id=best[0]).get("speed_mps", 0.0))
+            self._lead = (best[0], best[1], lead_speed)
+        return self._lead
+
+    @staticmethod
+    def _gap_speed(own: float, gap: float, lead_speed: float) -> float:
+        want = STOP_GAP_M + TIME_GAP_S * own
+        if gap <= STOP_GAP_M:
+            return 0.0
+        return max(0.0, lead_speed + GAP_GAIN * (gap - want))
+
     # ---- loop ---------------------------------------------------------------------
 
     def _run(self) -> None:
         period = 1.0 / RATE_HZ
         pid = Pid(p_gain=0.075, i_gain=0.0001, d_gain=0.025, sampling_time=period)
-        pursuit = PurePursuit(lfd_gain=0.65, wheelbase=WHEELBASE, min_lfd=13, max_lfd=30)
+        # Short look-ahead at low speed, or the vehicle cuts inside the curves it slows down for
+        pursuit = PurePursuit(lfd_gain=0.65, wheelbase=WHEELBASE, min_lfd=MIN_LFD_M, max_lfd=30)
         try:
             from simcontrol_app.sim_checks import wait_until_playing
             if not wait_until_playing(self._call, self._stop, lambda: setattr(self, "state", "시나리오 재생 대기")):
@@ -249,6 +349,9 @@ class PathFollower:
                 manager = self._manager
                 local, target = manager.get_local_path(vs)
                 target = min(target, self.max_kph / 3.6)
+                lead = self._find_lead(speed)
+                if lead is not None:
+                    target = min(target, self._gap_speed(speed, lead[1], lead[2]))
                 acc = pid.get_output(target, speed)
                 pursuit.path = local
                 pursuit.vehicle_state = vs
@@ -264,6 +367,7 @@ class PathFollower:
                     self.speed_kph = speed * 3.6
                     self.throttle, self.brake, self.steer = throttle, brake, steer
                     self.progress_m = manager._last_wp * SPACING_M
+                    self.lead_id, self.lead_gap_m = (lead[0], lead[1]) if lead else ("", None)
                     if at_end:
                         self.state = "경로 끝 (정지)"
                 self._stop.wait(max(0.0, period - (time.perf_counter() - t0)))
