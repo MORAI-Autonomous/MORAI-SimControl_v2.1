@@ -23,6 +23,7 @@ from receivers.camera_rtp_receiver import CameraRtpReceiver
 from receivers.camera_receiver import CameraReceiver
 from receivers.camera_sensor_receiver import CameraSensorReceiver, draw_bbox_overlays
 from simcontrol_app import log_store
+from simcontrol_app import diag
 from simcontrol_app.message_receiver import MessageReceiver
 from simcontrol_app import camera_views, sensor_views, stream_types
 from utils import camera3d
@@ -80,6 +81,8 @@ class Stream:
     hz: int
     active: bool
     entities: List[str]
+    output_off: str = ""  # cameras whose output for this stream is off ("Camera_1"), read with the list
+    output_key: str = ""  # camera settings_json key of this stream's output ("" = not a camera output)
 
     @property
     def tmpl_path(self) -> Optional[str]:
@@ -163,7 +166,9 @@ class View:
     output_off: str = ""  # "Camera_1 RGB" when the camera's output for this stream is off
     output_checked: float = 0.0
     opened: float = field(default_factory=time.monotonic)
-    no_signal: str = ""  # sub-line of the NO SIGNAL picture now shown in place of the frame ("" = frames)
+    no_signal: str = ""  # reason line of the NO SIGNAL picture now shown in place of the frame ("" = frames)
+    no_signal_step: str = ""  # what to do about it, the card's last line
+    reason_ko: str = ""  # the same reason for the Korean UI (rate text, inspector)
 
     def tag(self, suffix: str) -> str:
         return f"view{self.index}_{suffix}"
@@ -194,22 +199,29 @@ def interval_stats(arrivals: List[float], target_hz: int) -> Dict[str, Any]:
 
 # Camera settings_json key of the output each camera template sends
 CAMERA_OUTPUT_KEY = {
-    "Camera Compressed": "imageType_Compressed", "Camera RGB Raw": "imageType_Raw", "Camera Depth": "imageType_Depth",
+    "Camera Compressed": "imageType_Compressed", "Camera RGB Raw": "imageType_Rgb", "Camera Depth": "imageType_Depth",
     "Camera Semantic": "imageType_Semantic", "Camera Instance": "imageType_Instance", "Camera H264": "imageType_H264",
     "Camera Bounding Box 2D": "bBOX_2D", "Camera Bounding Box 3D": "bBOX_3D",
 }
 
 
+SRC_H_DEFAULT, SRC_H_MIN = 225, 110
+
+
 class ViewArea:
     def __init__(self, call: Callable[..., Dict[str, Any]], is_connected: Callable[[], bool],
-                 get_mode: Callable[[], str] = lambda: "") -> None:
+                 get_mode: Callable[[], str] = lambda: "", get_state: Callable[[], str] = lambda: "") -> None:
         self._call = call
         self._get_mode = get_mode   # scenario mode from the app's status poll
-        self._toggling = False
+        self._get_state = get_state  # scenario play state from the same poll
+        self._changed_in_edit = False  # an interface was switched in EDIT: remind to save on leaving it
+        self._src_busy: set = set()  # (column, stream name) switches still waiting for the simulator
+        self._src_cells: Dict[str, Dict[str, int]] = {}
         self._is_connected = is_connected
         self.streams: List[Stream] = []
         self.views: List[Optional[View]] = [None] * MAX_VIEWS
         self.layout = "2x2"
+        self.src_h = SRC_H_DEFAULT  # list height, dragged with the bar under it
         self.selected: Optional[int] = None
         self._last_inspect = 0.0
         self.width = 900
@@ -239,18 +251,28 @@ class ViewArea:
                                        callback=lambda s, a, u: self._set_layout(u), user_data=key)
                     dpg.add_spacer(width=16)
                     dpg.add_button(tag="va_btn_freeze", label="모두 정지", callback=self._freeze_all)
-                with dpg.child_window(tag="va_sources", height=225, show=True, border=True):
+                with dpg.child_window(tag="va_sources", height=self.src_h, show=True, border=True):
                     with dpg.group(horizontal=True):
                         dpg.add_text("시뮬레이터가 보내는 데이터 스트림", color=C_TEXT)
                         dpg.add_button(label="새로 고침", callback=self.refresh_sources)
                         dpg.add_text("", tag="va_src_note", color=C_FAINT)
                     with dpg.table(tag="va_src_table", header_row=True, row_background=True,
-                                   policy=dpg.mvTable_SizingStretchProp, scrollY=True, height=-1):
-                        dpg.add_table_column(label="종류", init_width_or_weight=0.8)
-                        dpg.add_table_column(label="네트워크 · 템플릿", init_width_or_weight=3.0)
-                        dpg.add_table_column(label="포트", init_width_or_weight=0.8)
-                        dpg.add_table_column(label="상태", init_width_or_weight=1.0)
-                        dpg.add_table_column(label="", init_width_or_weight=1.0)
+                                   policy=dpg.mvTable_SizingStretchProp, scrollY=True, height=-1,
+                                   freeze_rows=1):  # the header row stays while the list scrolls
+                        # Fixed widths so the state columns stay put; the name takes the rest
+                        # State and its switch side by side for each of the three things a stream needs:
+                        # the interface, the sensor output and a viewer here
+                        for label, w in (("번호", 44), ("종류", 70), ("이름", 0), ("센서", 110), ("템플릿", 0),
+                                         ("포트", 60), ("인터페이스", 100), ("켜기/끄기", 80), ("센서 출력", 100),
+                                         ("켜기/끄기", 80), ("뷰어", 100), ("켜기/끄기", 80)):
+                            if w:
+                                dpg.add_table_column(label=label, width_fixed=True, init_width_or_weight=w)
+                            else:
+                                dpg.add_table_column(label=label, width_stretch=True, init_width_or_weight=1.0)
+                # Drag this bar to share the height between the list and the views
+                dpg.add_button(tag="va_split", label="", width=-1, height=6)
+                with dpg.tooltip("va_split"):
+                    dpg.add_text("끌어서 목록 / 뷰 높이 조절")
                 dpg.add_text("소스를 추가하면 여기에 뷰가 생깁니다.", tag="va_empty", color=C_FAINT)
                 with dpg.group(tag="va_main"):
                     with dpg.group(tag="va_grid"):
@@ -302,6 +324,9 @@ class ViewArea:
                         dpg.add_button(label="뷰 닫기", width=-1, callback=lambda: self.close_view(self.selected))
         # The inspector is a property panel on the far right, full height of the area.
         dpg.move_item("va_inspect", parent="va_outer")
+        with dpg.viewport_drawlist(front=True):
+            dpg.draw_rectangle((0, 0), (0, 0), tag="va_dropbar", color=(255, 200, 60), fill=(255, 200, 60),
+                               show=False)
         self._set_layout("2x2")
 
     def _build_kv_inputs(self) -> None:
@@ -348,7 +373,7 @@ class ViewArea:
             for n, key in enumerate(keys):
                 with dpg.table_row():
                     dpg.add_text(key, color=C_FAINT, tag=f"{prefix}k{n}")
-                    dpg.add_text("-", tag=f"{prefix}{n}")
+                    dpg.add_text("-", tag=f"{prefix}{n}", wrap=0)  # long values wrap inside the cell
 
     def _install_lidar_mouse(self) -> None:
         self._drag_slot: Optional[int] = None
@@ -415,6 +440,9 @@ class ViewArea:
         with dpg.child_window(tag=f"view{i}_box", width=420, height=280, border=True, show=False):
             with dpg.group(horizontal=True):
                 dpg.add_button(tag=f"view{i}_title", label="-", callback=lambda s, a, u: self.select(u), user_data=i)
+                # Drag the title between two views to move it there (a bar shows where; _tick_view_drag)
+                with dpg.drag_payload(parent=f"view{i}_title", drag_data=i, payload_type="va_view"):
+                    dpg.add_text("", tag=f"view{i}_dragname")
                 dpg.add_text("●", tag=f"view{i}_dot", color=C_FAINT)
                 dpg.add_text("-", tag=f"view{i}_rate", color=C_MUTED)
                 dpg.add_spacer(width=12)
@@ -458,9 +486,78 @@ class ViewArea:
     # Receiver options kept per view (LiDAR / depth / radar display settings)
     RX_OPTIONS = ("range_m", "color", "max_points", "scale", "max_m", "range_choice")
 
+    def _ordered_slots(self) -> List[int]:
+        """Open view slots in display order (dragging a title reorders them)."""
+        order = getattr(self, "_order", [])
+        open_slots = [i for i, v in enumerate(self.views) if v]
+        return sorted(open_slots, key=lambda i: order.index(i) if i in order else len(order) + i)
+
+    def _move_view(self, src: int, to: int) -> None:
+        """Move view src to position to among the shown order (counted before src is taken out)."""
+        order = self._ordered_slots()
+        if src not in order:
+            return
+        at = order.index(src)
+        order.remove(src)
+        order.insert(to - 1 if to > at else to, src)
+        self._order = order
+        self._apply_views()
+
+    def _view_boxes(self) -> List[tuple]:
+        """(slot, x0, y0, x1, y1) of the shown views. Child windows report no rectangle, so each box is
+        placed from its title button (top-left, inside the box padding) and the size the layout gave it."""
+        w, h = getattr(self, "_box_size", (0, 0))
+        out = []
+        for slot in self._ordered_slots():
+            tag = f"view{slot}_title"
+            if not dpg.is_item_shown(f"view{slot}_box") or not dpg.is_item_visible(tag):
+                continue
+            x, y = dpg.get_item_rect_min(tag)
+            out.append((slot, x - 8, y - 8, x - 8 + w, y - 8 + h))
+        return out
+
+    def _tick_view_drag(self) -> None:
+        """Dragging a view title shows a bar in the gap where the view would go; release drops it there."""
+        down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
+        mx, my = dpg.get_mouse_pos(local=False)
+        drag = getattr(self, "_vdrag", None)
+        if down and drag is None and not getattr(self, "_vdrag_down", False):
+            hit = next((i for i in range(MAX_VIEWS) if self.views[i] and dpg.is_item_hovered(f"view{i}_title")), None)
+            self._vdrag = {"src": hit, "from": (mx, my), "to": None} if hit is not None else None
+        self._vdrag_down = down
+        drag = getattr(self, "_vdrag", None)
+        if drag is None:
+            return
+        if down:
+            fx, fy = drag["from"]
+            if abs(mx - fx) + abs(my - fy) < 6:
+                return  # a click, not a drag yet
+            boxes = self._view_boxes()
+            order = [b[0] for b in boxes]
+            hit = next((b for b in boxes if b[1] <= mx < b[3] and b[2] <= my < b[4]), None)
+            bar = None
+            if hit:
+                slot, x0, y0, x1, y1 = hit
+                after = mx >= (x0 + x1) / 2
+                drag["to"] = order.index(slot) + (1 if after else 0)
+                x = x1 + 4 if after else x0 - 4
+                bar = ((x - 3, y0), (x + 3, y1))
+            else:
+                drag["to"] = None
+            if bar and drag["to"] not in (order.index(drag["src"]), order.index(drag["src"]) + 1):
+                dpg.configure_item("va_dropbar", pmin=bar[0], pmax=bar[1], show=True)
+            else:
+                dpg.configure_item("va_dropbar", show=False)
+            return
+        # Released
+        dpg.configure_item("va_dropbar", show=False)
+        self._vdrag = None
+        if drag["to"] is not None:
+            self._move_view(drag["src"], drag["to"])
+
     def export_state(self) -> Dict[str, Any]:
         views = []
-        for v in self.views:
+        for v in (self.views[i] for i in self._ordered_slots()):
             if v is None:
                 continue
             rx = {k: getattr(v.receiver, k) for k in self.RX_OPTIONS
@@ -469,12 +566,14 @@ class ViewArea:
                           "chart_hidden": v.chart_hidden, "rx": rx})
         sel = self.views[self.selected] if self.selected is not None else None
         return {"layout": self.layout, "views": views, "selected": sel.stream.name if sel else "",
-                "sources": bool(dpg.does_item_exist("va_sources") and dpg.is_item_shown("va_sources"))}
+                "sources": bool(dpg.does_item_exist("va_sources") and dpg.is_item_shown("va_sources")),
+                "sources_h": self.src_h}
 
     def restore_state(self, state: Optional[Dict[str, Any]]) -> None:
         """Close the views and reopen the saved ones (by network name) when the list next arrives."""
         self.stop_all()
         self._pending_state = state or {}
+        self.src_h = int(self._pending_state.get("sources_h", SRC_H_DEFAULT) or SRC_H_DEFAULT)
         self._set_layout(self._pending_state.get("layout", "2x2"))
         if self._pending_state.get("sources", True) != dpg.is_item_shown("va_sources"):
             self._toggle_sources()
@@ -524,11 +623,15 @@ class ViewArea:
             self.refresh_sources()
         self._apply_views()
 
-    def refresh_sources(self) -> None:
+    def refresh_sources(self, quiet: bool = False) -> None:
+        """Reload the stream list. quiet: a background check that rebuilds the table only when
+        something changed (a reload in the simulator resets interfaces and camera outputs)."""
         if not self._is_connected():
-            dpg.set_value("va_src_note", "연결되어 있지 않습니다")
+            if not quiet:
+                dpg.set_value("va_src_note", "연결되어 있지 않습니다")
             return
-        dpg.set_value("va_src_note", "불러오는 중…")
+        if not quiet:
+            dpg.set_value("va_src_note", "불러오는 중…")
 
         def work() -> List[Stream]:
             nets = self._call("ListNetworks").get("networks", [])
@@ -543,11 +646,13 @@ class ViewArea:
                 got = self._call("GetNetworkTemplates", include_content=True, names=names).get("templates", [])
                 kept = stream_types.use_simulator_templates(got)
                 odd = [n for n in names if stream_types.differs_from_local(n)]
-                ui_queue.post(lambda k=kept, o=odd: (
-                    log_store.info("보기", f"시뮬레이터 템플릿 {k}개 사용"),
-                    o and log_store.warn("보기", f"로컬 템플릿과 필드가 다름: {', '.join(o)} (시뮬레이터 것을 사용)")))
+                if not quiet:  # the 5 s background check would repeat this line
+                    ui_queue.post(lambda k=kept, o=odd: (
+                        log_store.info("보기", f"시뮬레이터 템플릿 {k}개 사용"),
+                        o and log_store.warn("보기", f"로컬 템플릿과 필드가 다름: {', '.join(o)} (시뮬레이터 것을 사용)")))
             except Exception as exc:
-                ui_queue.post(lambda e=exc: log_store.info("보기", f"시뮬레이터 템플릿 원문 없음, 로컬 파일 사용 ({e})"))
+                if not quiet:
+                    ui_queue.post(lambda e=exc: log_store.info("보기", f"시뮬레이터 템플릿 원문 없음, 로컬 파일 사용 ({e})"))
             out = []
             for n in nets:
                 if n.get("direction") != "NETWORK_DIRECTION_SEND" or n.get("protocol") != "NETWORK_PROTOCOL_UDP":
@@ -557,6 +662,7 @@ class ViewArea:
                                   port=int(addr.get("port", 0)), ip=addr.get("ip", ""),
                                   hz=int(n.get("hz", 0)), active=bool(n.get("active")),
                                   entities=list(n.get("entity_ids", []))))
+            self._read_outputs(out)
             return out
 
         def worker() -> None:
@@ -568,85 +674,201 @@ class ViewArea:
                 if "NOTHING_LOADED" in str(exc):
                     ui_queue.post(lambda: dpg.set_value("va_src_note", "Suite 를 열면 스트림이 표시됩니다"))
                     return
+                if quiet:
+                    return  # the background check stays silent; the next one tries again
                 ui_queue.post(lambda e=exc: (dpg.set_value("va_src_note", f"실패: {e}"),
                                              log_store.error("보기", f"ListNetworks 실패: {e}")))
+                return
+            if quiet and self._list_key(streams) == self._list_key(self.streams):
                 return
             ui_queue.post(lambda s=streams: (self._fill_sources(s), self._restore_pending()))
         threading.Thread(target=worker, daemon=True).start()
 
-    def _fill_sources(self, streams: List[Stream]) -> None:
-        self.streams = streams
-        dpg.delete_item("va_src_table", children_only=True, slot=1)
-        open_ports = {v.stream.port for v in self.views if v}
+    @staticmethod
+    def _list_key(streams: List[Stream]) -> list:
+        return [(s.name, s.template, s.port, s.active, s.output_off, tuple(s.entities)) for s in streams]
+
+    def _read_outputs(self, streams: List[Stream]) -> None:
+        """Mark camera streams whose camera does not make that output (settings_json key false).
+        An interface on with its output off sends nothing, and the list said only "활성"."""
+        cache: Dict[str, Dict[str, Any]] = {}
         for st in streams:
+            key = CAMERA_OUTPUT_KEY.get(stream_types.RENAMED.get(st.template, st.template))
+            if not key:
+                continue
+            st.output_key = key
+            off = []
+            for cam in st.entities:
+                if cam not in cache:
+                    try:
+                        cfg = self._call("GetEntitySettings", entity_id=cam).get("sensor_config") or {}
+                        cache[cam] = json.loads(cfg.get("settings_json") or "{}")
+                    except Exception:
+                        cache[cam] = {}
+                if cache[cam].get(key, True) is False:
+                    off.append(cam)
+            st.output_off = ", ".join(off)
+
+    def _select_src(self, name: str) -> None:
+        self._src_selected = name
+        self._paint_src_selection()
+
+    def _paint_src_selection(self) -> None:
+        sel = getattr(self, "_src_selected", "")
+        rows = dpg.get_item_children("va_src_table", 1) or []
+        for i, row in enumerate(rows):
+            if row == self._src_rows.get(sel):
+                dpg.highlight_table_row("va_src_table", i, (38, 56, 92))
+            else:
+                dpg.unhighlight_table_row("va_src_table", i)
+
+    @staticmethod
+    def _src_shape(streams: List[Stream]) -> list:
+        """What the rows are made of; while it stays the same the rows are updated in place."""
+        return [(s.name, s.kind, s.template, s.port, tuple(s.entities), bool(s.output_key)) for s in streams]
+
+    def _fill_sources(self, streams: List[Stream]) -> None:
+        # Rows are rebuilt only when the list itself changes. Rebuilding under the mouse lost clicks
+        # (a press on a button that was deleted before the release) and once doubled them, so state
+        # changes only relabel the cells that already exist.
+        self.streams = streams
+        if self._src_shape(streams) != getattr(self, "_src_shape_built", None) or not self._src_cells:
+            self._build_src_rows(streams)
+        self._update_src_rows()
+
+    def _build_src_rows(self, streams: List[Stream]) -> None:
+        dpg.delete_item("va_src_table", children_only=True, slot=1)
+        self._src_rows: Dict[str, int] = {}
+        self._src_cells: Dict[str, Dict[str, int]] = {}
+        self._src_shape_built = self._src_shape(streams)
+        for no, st in enumerate(streams, 1):
             # Explicit parents only: callbacks run on DearPyGui's own thread, and the implicit container
             # stack is shared with the UI loop, so rows could land in another table (the log)
             row = dpg.add_table_row(parent="va_src_table")
-            dpg.add_text(st.kind, parent=row)
-            owner = f" · {', '.join(st.entities)}" if st.entities else ""
-            dpg.add_text(f"{st.name}{owner}  ({st.template})", parent=row)
-            dpg.add_text(str(st.port), parent=row)
-            # State as the simulator reports it, and a separate button to change it (EDIT mode only)
+            dpg.add_text(str(no), color=C_FAINT, parent=row)
+            self._src_rows[st.name] = row
+            # A click on the row's text selects it (highlighted); buttons keep their own clicks
+            c: Dict[str, int] = {}
+            for n, text in enumerate((st.kind, st.name, ", ".join(st.entities) or "-", st.template, str(st.port))):
+                t = dpg.add_text(text, parent=row)
+                if n == 0:
+                    c["first"] = t  # its top edge locates the row for a click anywhere on it
+            # Two settings, both needed for data: the interface (network setting, EDIT mode only) and
+            # the sensor's output option (settings_json, any mode). Each column shows and switches one.
+            c["if_text"] = dpg.add_text("", parent=row)
             with dpg.group(horizontal=True, parent=row):
-                dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT)
-                edit = getattr(self, "_edit_mode", False)
-                b = dpg.add_button(label="끄기" if st.active else "켜기", small=True, enabled=edit,
-                                   callback=lambda s, a, u: self._set_active(u, not u.active), user_data=st)
-                if not edit:
-                    with dpg.tooltip(b):
-                        dpg.add_text("편집 모드에서만 바꿀 수 있습니다")
-            if st.port in open_ports:
-                dpg.add_text("표시 중", color=C_ACCENT, parent=row)
-            elif st.supported:
-                dpg.add_button(label="추가", callback=lambda s, a, u: self.add_view(u), user_data=st, parent=row)
-            else:
-                dpg.add_text("다음 단계", color=C_FAINT, parent=row)
-        n_cam = sum(1 for s in streams if s.supported)
-        dpg.set_value("va_src_note", f"{len(streams)}개 · 표시 가능 {n_cam}개")
+                c["if_btn"] = dpg.add_button(label="", small=True, width=48,
+                                             callback=lambda s, a, u: self._set_active(u), user_data=st.name)
+                with dpg.tooltip(c["if_btn"]):
+                    c["if_tip"] = dpg.add_text("")
+            c["out_text"] = dpg.add_text("-", color=C_FAINT, parent=row)
+            with dpg.group(horizontal=True, parent=row):
+                if st.output_key:
+                    with dpg.tooltip(c["out_text"]):
+                        c["out_tip"] = dpg.add_text("")
+                    c["out_btn"] = dpg.add_button(label="", small=True, width=48,
+                                                  callback=lambda s, a, u: self._set_output(u), user_data=st.name)
+                    with dpg.tooltip(c["out_btn"]):
+                        dpg.add_text("센서 속성이라 모드와 관계없이 바꿀 수 있습니다")
+            c["view_text"] = dpg.add_text("-", color=C_FAINT, parent=row)
+            with dpg.group(horizontal=True, parent=row):
+                if st.supported:
+                    c["view_btn"] = dpg.add_button(label="", small=True, width=48,
+                                                   callback=lambda s, a, u: self._toggle_view(u), user_data=st.name)
+            self._src_cells[st.name] = c
 
-    def _set_active(self, stream: Stream, active: bool) -> None:
-        # One click once: the list is rebuilt under the mouse after a change, and the new button took
-        # the same click again (the log showed every change undone 0.3 s later)
-        now = time.monotonic()
-        if self._toggling or now < getattr(self, "_toggle_quiet_until", 0.0):
+    def _update_src_rows(self) -> None:
+        edit = getattr(self, "_edit_mode", False)
+        busy = self._src_busy
+        open_ports = {v.stream.port for v in self.views if v}
+        for st in self.streams:
+            c = self._src_cells.get(st.name)
+            if not c:
+                continue
+            dpg.configure_item(c["if_text"], color=C_PASS if st.active else C_FAINT)
+            dpg.set_value(c["if_text"], "● 활성" if st.active else "○ 비활성")
+            wait = ("if", st.name) in busy
+            dpg.configure_item(c["if_btn"], label="…" if wait else ("끄기" if st.active else "켜기"),
+                               enabled=edit and not wait)
+            dpg.set_value(c["if_tip"], "인터페이스 설정 (Activate)" +
+                          ("" if edit else "\n편집 모드에서만 바꿀 수 있습니다 (상단 [편집])"))
+            if st.output_key:
+                on = not st.output_off
+                dpg.configure_item(c["out_text"], color=C_PASS if on else C_WARN)
+                dpg.set_value(c["out_text"], "● 켜짐" if on else "○ 꺼짐")
+                dpg.set_value(c["out_tip"], f"센서 속성 {st.output_key}" +
+                              ("" if on else f"\n{st.output_off} 이 이 데이터를 만들지 않아 보낼 것이 없습니다"))
+                wait = ("out", st.name) in busy
+                dpg.configure_item(c["out_btn"], label="…" if wait else ("끄기" if on else "켜기"), enabled=not wait)
+            if st.supported:
+                shown = st.port in open_ports
+                dpg.set_value(c["view_text"], "● 표시 중" if shown else "○ 꺼짐")
+                dpg.configure_item(c["view_text"], color=C_ACCENT if shown else C_FAINT)
+                dpg.configure_item(c["view_btn"], label="끄기" if shown else "켜기")
+        self._paint_src_selection()
+        n_cam = sum(1 for s in self.streams if s.supported)
+        dpg.set_value("va_src_note", f"{len(self.streams)}개 · 표시 가능 {n_cam}개")
+
+    def _stream(self, name: str) -> Optional[Stream]:
+        return next((s for s in self.streams if s.name == name), None)
+
+    def _toggle_view(self, name: str) -> None:
+        """Viewer on adds a view of the stream; off closes it."""
+        st = self._stream(name)
+        if st is None:
             return
-        self._toggling = True
+        slot = next((i for i, v in enumerate(self.views) if v and v.stream.port == st.port), None)
+        if slot is None:
+            self.add_view(st)
+        else:
+            self.close_view(slot)
+
+    def _set_active(self, name: str) -> None:
+        """Switch one interface (EDIT mode only). Only that row's button waits; the others stay usable."""
+        stream = self._stream(name)
+        if stream is None or ("if", name) in self._src_busy:
+            return
+        active = not stream.active
+        self._src_busy.add(("if", name))
+        self._update_src_rows()
         word = "활성" if active else "비활성"
-        dpg.set_value("va_src_note", f"{stream.name} {word}로 바꾸는 중…")
 
         def worker() -> None:
             try:
-                self._call("UpdateNetwork", name=stream.name, set_active=True, active=active)
-                if active:
-                    self._enable_camera_output(stream)
+                self._call("UpdateNetwork", name=name, set_active=True, active=active)
             except Exception as exc:
                 msg = ("편집 모드에서만 바꿀 수 있습니다" if "WRONG_MODE" in str(exc) else str(exc))
-                ui_queue.post(lambda m=msg: log_store.warn("보기", f"{stream.name} {word} 실패: {m}"))
+                ui_queue.post(lambda m=msg: log_store.warn("보기", f"{name} {word} 실패: {m}"))
             else:
-                ui_queue.post(lambda: log_store.info("보기", f"{stream.name} → {word}"))
-            ui_queue.post(self.refresh_sources)   # the list shows the simulator's state either way
-            ui_queue.post(self._toggle_done)
+                self._changed_in_edit = True
+                ui_queue.post(lambda: log_store.info("보기", f"{name} → {word}"))
+            ui_queue.post(lambda: self._src_done(("if", name)))
         threading.Thread(target=worker, daemon=True).start()
 
-    def _enable_camera_output(self, stream: Stream) -> None:
-        """An interface on does nothing while its camera does not make that output: switch the camera's
-        output on too (off is left alone; another interface can use the same output)."""
-        key = CAMERA_OUTPUT_KEY.get(stream_types.RENAMED.get(stream.template, stream.template))
-        if not key:
+    def _set_output(self, name: str) -> None:
+        """Switch the stream's camera output (sensor settings_json key); works in any mode."""
+        stream = self._stream(name)
+        if stream is None or not stream.output_key or ("out", name) in self._src_busy:
             return
-        for cam in stream.entities:
-            try:
-                cfg = self._call("GetEntitySettings", entity_id=cam).get("sensor_config") or {}
-                if json.loads(cfg.get("settings_json") or "{}").get(key, True):
-                    continue
-                self._call("SetEntitySettings", entity_id=cam, sensor_config={"settings_json": json.dumps({key: True})})
-                ui_queue.post(lambda c=cam: log_store.info("보기", f"{c} 출력 켬: {key}"))
-            except Exception as exc:
-                ui_queue.post(lambda c=cam, e=exc: log_store.warn("보기", f"{c} 출력 {key} 켜기 실패: {e}"))
+        on, key = bool(stream.output_off), stream.output_key
+        self._src_busy.add(("out", name))
+        self._update_src_rows()
+        word = "켬" if on else "끔"
 
-    def _toggle_done(self) -> None:
-        self._toggling = False
-        self._toggle_quiet_until = time.monotonic() + 1.0
+        def worker() -> None:
+            for cam in stream.entities:
+                try:
+                    self._call("SetEntitySettings", entity_id=cam,
+                               sensor_config={"settings_json": json.dumps({key: on})})
+                    ui_queue.post(lambda c=cam: log_store.info("보기", f"{c} 출력 {word}: {key}"))
+                except Exception as exc:
+                    ui_queue.post(lambda c=cam, e=exc: log_store.warn("보기", f"{c} 출력 {key} 실패: {e}"))
+            ui_queue.post(lambda: self._src_done(("out", name)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _src_done(self, job: tuple) -> None:
+        self._src_busy.discard(job)
+        self.refresh_sources()   # the list shows the simulator's state either way
 
     # ---- views --------------------------------------------------------------
 
@@ -663,6 +885,9 @@ class ViewArea:
             log_store.error("보기", f"{stream.name} 수신 시작 실패 (포트 {stream.port}): {exc}")
             return
         self.views[slot] = view
+        diag.write(f"view open slot{slot} {stream.name} ({stream.template}) port {stream.port}")
+        self._order = [i for i in self._ordered_slots() if i != slot] + [slot]  # a new view goes last
+        dpg.set_value(f"view{slot}_dragname", stream.name)
         vts, cts = view_types(stream), chart_types(stream)
         view.vtype, view.ctype = vts[0], cts[0]
         if isinstance(view.receiver, sensor_views.RadarStream):
@@ -809,6 +1034,7 @@ class ViewArea:
         if slot is None or self.views[slot] is None:
             return
         view = self.views[slot]
+        diag.write(f"view close slot{slot} {view.stream.name}")
         try:
             view.receiver.stop()
         except Exception:
@@ -1006,9 +1232,13 @@ class ViewArea:
         cv2.putText(img, title, ((cw - tw) // 2, (ch + th) // 2 - 8), cv2.FONT_HERSHEY_SIMPLEX, big, (90, 190, 235), 2,
                     cv2.LINE_AA)
         small = big * 0.45
-        (sw, sh), _ = cv2.getTextSize(view.no_signal, cv2.FONT_HERSHEY_SIMPLEX, small, 1)
-        cv2.putText(img, view.no_signal, ((cw - sw) // 2, (ch + th) // 2 + sh + 10), cv2.FONT_HERSHEY_SIMPLEX, small,
-                    (150, 150, 160), 1, cv2.LINE_AA)
+        y = (ch + th) // 2 + 10
+        for line, colour in ((view.no_signal, (150, 150, 160)), (view.no_signal_step, (120, 220, 255))):
+            if not line:
+                continue
+            (sw, sh), _ = cv2.getTextSize(line, cv2.FONT_HERSHEY_SIMPLEX, small, 1)
+            y += sh + 8
+            cv2.putText(img, line, ((cw - sw) // 2, y), cv2.FONT_HERSHEY_SIMPLEX, small, colour, 1, cv2.LINE_AA)
         data = (cv2.cvtColor(img, cv2.COLOR_BGR2RGBA).astype(np.float32) / 255.0).ravel()
         ui_queue.post(lambda v=view, d=data, size=(cw, ch): self._show_frame(v, d, size))
 
@@ -1029,6 +1259,7 @@ class ViewArea:
         dpg.add_dynamic_texture(size[0], size[1], [0.0] * (size[0] * size[1] * 4), tag=tag, parent="va_texreg")
         dpg.configure_item(f"view{slot}_img", texture_tag=tag)
         old, self.tex_tag[slot], self.tex_size[slot] = self.tex_tag[slot], tag, size
+        diag.write(f"texture slot{slot} {size[0]}x{size[1]} (delete {old})")
         dpg.delete_item(old)
         view = self.views[slot]
         if view is not None and view.no_signal:
@@ -1055,7 +1286,7 @@ class ViewArea:
         self._apply_views()
 
     def _apply_views(self) -> None:
-        open_slots = [i for i, v in enumerate(self.views) if v]
+        open_slots = self._ordered_slots()
         if self.layout == "1":
             shown = [self.selected] if self.selected is not None else []
             cols = 1
@@ -1077,11 +1308,17 @@ class ViewArea:
         dpg.configure_item("va_left", width=left_w, height=left_h)
         dpg.configure_item("va_inspect", width=INSPECT_W if side else width,
                            height=height if side else INSPECT_BELOW_H)
-        sources_h = 235 if dpg.is_item_shown("va_sources") else 0
+        shown_src = dpg.is_item_shown("va_sources")
+        dpg.configure_item("va_split", show=shown_src)
+        # The list may not take so much that the views fall under their minimum height
+        self.src_h = int(max(SRC_H_MIN, min(self.src_h, left_h - 60 - 14 - 180)))
+        dpg.configure_item("va_sources", height=self.src_h)
+        sources_h = self.src_h + 10 + 14 if shown_src else 0
         grid_w = left_w
         grid_h = left_h - 60 - sources_h
         box_w = int((grid_w - 24 - 8 * (cols - 1)) / cols)
         box_h = int(max(160, (grid_h - 8 * (rows - 1)) / rows))
+        self._box_size = (box_w, box_h)
         inner_w = max(40, box_w - 20)
         inner_h = max(80, box_h - 56)
         # Rebuild row grouping: slot boxes live in fixed rows; move them to match the layout.
@@ -1122,8 +1359,57 @@ class ViewArea:
 
     # ---- inspector ----------------------------------------------------------
 
+    def _tick_src_click(self) -> None:
+        """Select the stream row under a click, anywhere on the row. Clicked handlers on the cell texts
+        fired only on the glyphs themselves, so most clicks missed; the row is found from the mouse
+        height against each row's first cell instead."""
+        down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
+        pressed = down and not getattr(self, "_src_mouse_down", False)
+        self._src_mouse_down = down
+        if not pressed or not self._src_cells or not dpg.is_item_shown("va_sources"):
+            return
+        # Hover tests miss here (the table scrolls in its own child window), and child windows report no
+        # rectangle (KeyError 'rect_min'). The drag bar right under the list spans its width, so its
+        # rectangle gives the list's left and right edges and its bottom.
+        mx, y = dpg.get_mouse_pos(local=False)
+        (bx0, by0), (bx1, _by1) = dpg.get_item_rect_min("va_split"), dpg.get_item_rect_max("va_split")
+        if not (bx0 <= mx < bx1 - 16 and y < by0):  # 16: leave the scroll bar alone
+            return
+        tops = []
+        for name, c in self._src_cells.items():
+            if dpg.is_item_visible(c["first"]):
+                tops.append((dpg.get_item_rect_min(c["first"])[1], name))
+        tops.sort()
+        hit = None
+        for n, (top, name) in enumerate(tops):
+            # A row runs from a little above its text to the next row's start
+            bottom = tops[n + 1][0] - 6 if n + 1 < len(tops) else top + 30
+            if top - 8 <= y < bottom:
+                hit = name
+                break
+        if hit:
+            self._select_src(hit)
+
+    def _tick_split(self) -> None:
+        # The bar's own press is not reliable in the main loop: track the mouse instead (as the API area)
+        down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
+        if down and not getattr(self, "_dragging", False) and dpg.is_item_hovered("va_split"):
+            self._dragging = True
+            self._drag_from = (dpg.get_mouse_pos(local=False)[1], self.src_h)
+        elif not down:
+            self._dragging = False
+        if getattr(self, "_dragging", False):
+            y0, h0 = self._drag_from
+            h = int(h0 + dpg.get_mouse_pos(local=False)[1] - y0)
+            if abs(h - self.src_h) >= 2:
+                self.src_h = h
+                self._apply_views()
+
     def tick(self) -> None:
         """Called once per frame from the UI loop; refreshes rates and the inspector twice a second."""
+        self._tick_split()
+        self._tick_src_click()
+        self._tick_view_drag()
         now = time.monotonic()
         if now - self._last_inspect < 0.5:
             return
@@ -1132,11 +1418,16 @@ class ViewArea:
         mode = self._get_mode()
         if mode != getattr(self, "_seen_mode", mode) and self.streams:
             self.refresh_sources()
+        if getattr(self, "_seen_mode", mode) == "SCENARIO_MODE_EDIT" and mode != "SCENARIO_MODE_EDIT" \
+                and self._changed_in_edit:
+            self._changed_in_edit = False
+            log_store.info("보기", "인터페이스 켜기/끄기는 지금 바로 적용됩니다. "
+                                 "다음에 시나리오를 열 때도 유지하려면 편집 모드에서 시나리오를 저장하세요")
         self._seen_mode = mode
         # Fill the sensor list on its own once connected
-        if not self.streams and self._is_connected() and now - getattr(self, "_last_auto_src", 0.0) > 5.0:
+        if self._is_connected() and not self._src_busy and now - getattr(self, "_last_auto_src", 0.0) > 5.0:
             self._last_auto_src = now
-            self.refresh_sources()
+            self.refresh_sources(quiet=bool(self.streams))
         for view in self.views:
             if view is None:
                 continue
@@ -1157,16 +1448,17 @@ class ViewArea:
                 self._check_output(view, now)
             elif view.output_off:
                 view.output_off = ""
+            reason, step, view.reason_ko = self._no_signal_reason(view) if quiet else ("", "", "")
             lost = quiet and view.stream.is_image and not view.frozen
-            sub = (f"{view.output_off} output off" if view.output_off else "no data received") if lost else ""
-            if sub != view.no_signal:
-                view.no_signal = sub
+            sub = reason if lost else ""
+            if sub != view.no_signal or (lost and step != view.no_signal_step):
+                view.no_signal, view.no_signal_step = sub, (step if lost else "")
                 if sub:
                     self._post_no_signal(view)
                 elif view.last_frame is not None:
                     self._post_frame(view, view.last_frame)
             if quiet:
-                dpg.set_value(view.tag("rate"), "신호 없음")
+                dpg.set_value(view.tag("rate"), f"신호 없음 · {view.reason_ko}" if view.reason_ko else "신호 없음")
                 dpg.configure_item(view.tag("dot"), color=C_WARN)
             elif undecoded:
                 dpg.set_value(view.tag("rate"), "키프레임 대기")
@@ -1182,6 +1474,32 @@ class ViewArea:
                 self._update_chart(view, stats)
             if view.index == self.selected:
                 self._fill_inspector(view, stats)
+
+    def _no_signal_reason(self, view: View) -> tuple:
+        """Why a quiet view gets nothing, first cause first, and the next step: (card reason, card step, Korean).
+
+        Steps follow the order the user has to take them: interface on and camera output on (EDIT mode),
+        then PLAY mode, then play. The card is ASCII only (cv2), the Korean text goes to the view's state.
+        """
+        cur = next((s for s in self.streams if s.name == view.stream.name), view.stream)
+        edit = self._get_mode() == "SCENARIO_MODE_EDIT"
+        if not cur.active:
+            return ("interface is off",
+                    "Turn it on in the stream list" if edit else "Press EDIT (top bar), then turn it on",
+                    "인터페이스 꺼짐 — " + ("목록에서 [켜기]" if edit else "상단 [편집] 후 [켜기]"))
+        off = cur.output_off or view.output_off  # the list's reading, or the view's own check
+        if off:
+            return (f"{off} sensor output off",
+                    "Turn it on in the stream list (sensor output)",
+                    f"{off} 센서 출력 꺼짐 — 목록의 센서 출력 [켜기]")
+        mode, state = self._get_mode(), self._get_state()
+        if mode and mode != "SCENARIO_MODE_PLAY":
+            return ("scenario is in EDIT mode", "Press Play", "편집 모드 — ▶ 플레이 (재생 모드로 자동 전환)")
+        if state and state != "SCENARIO_STATE_PLAYING":
+            paused = state == "SCENARIO_STATE_PAUSED"
+            return (f"scenario is {'paused' if paused else 'stopped'}", "Press Play",
+                    ("일시정지" if paused else "정지") + " — ▶ 플레이")
+        return ("no data received", "", "")
 
     def _check_output(self, view: View, now: float) -> None:
         """A quiet camera view asks the camera whether its output for this stream is on (GetEntitySettings).
@@ -1224,7 +1542,7 @@ class ViewArea:
         if st.is_image:
             labels = INFO_ROWS
             source = " (시뮬)" if stream_types.from_simulator(st.template) else " (로컬)"
-            note = f"{view.output_off} 출력 꺼짐" if view.output_off else (view.extra or "-")
+            note = view.reason_ko or (view.extra or "-")
             info = [stream_types.LABELS.get(st.stype, st.template) + source, view.src_size, rate, target, f"UDP {st.port}",
                     f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", note]
         else:

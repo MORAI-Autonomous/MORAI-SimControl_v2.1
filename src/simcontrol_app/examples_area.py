@@ -261,12 +261,12 @@ class ExamplesArea:
             with dpg.table(parent="pf_status", header_row=True, row_background=True,
                            policy=dpg.mvTable_SizingStretchProp):
                 for label, w in (("차량", 1.0), ("상태", 1.0), ("속도", 0.6), ("Throttle", 0.6),
-                                 ("Brake", 0.6), ("Steer", 0.6), ("진행", 1.0)):
+                                 ("Brake", 0.6), ("Steer", 0.6), ("앞차 간격", 1.0), ("진행", 1.0)):
                     dpg.add_table_column(label=label, init_width_or_weight=w)
                 for eid in sig:
                     with dpg.table_row():
                         dpg.add_text(eid)
-                        for col in ("state", "speed", "thr", "brk", "steer", "prog"):
+                        for col in ("state", "speed", "thr", "brk", "steer", "lead", "prog"):
                             dpg.add_text("", tag=f"pf_s_{eid}_{col}")
             dpg.add_text("", tag="pf_errors", parent="pf_status", color=C_FAIL, wrap=900)
         if not self.followers:
@@ -281,6 +281,7 @@ class ExamplesArea:
                 dpg.set_value(f"pf_s_{eid}_thr", f"{f.throttle:.2f}")
                 dpg.set_value(f"pf_s_{eid}_brk", f"{f.brake:.2f}")
                 dpg.set_value(f"pf_s_{eid}_steer", f"{f.steer:+.2f}")
+                dpg.set_value(f"pf_s_{eid}_lead", f"{f.lead_id} {f.lead_gap_m:.1f} m" if f.lead_id else "-")
                 dpg.set_value(f"pf_s_{eid}_prog", f"{f.progress_m:.0f} / {f.path_m:.0f} m")
                 if f.error:
                     errors.append(f"{eid}: {f.error}")

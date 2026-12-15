@@ -23,6 +23,7 @@ import dearpygui.dearpygui as dpg
 from transport import proto_client
 from utils import ui_queue
 from simcontrol_app import log_store
+from simcontrol_app import diag
 from simcontrol_app import user_state
 from simcontrol_app.view_area import ViewArea
 from simcontrol_app.send_area import SendArea
@@ -35,6 +36,7 @@ from simcontrol_app import stepper as stepper_mod
 from simcontrol_app.widgets import add_switch
 
 TITLE = "MORAI SimControl"
+_ASSET_DIR = Path(__file__).resolve().parents[2] / "assets"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 20000
 POLL_SEC = 1.0
@@ -92,7 +94,7 @@ def _write_error_log(text: str) -> None:
         pass
 
 
-TB_CTRL_W = 480  # play/pause, stop and the run state, kept at the right edge
+TB_CTRL_W = 600  # EDIT/PLAY mode, play/pause, stop and the run state, kept at the right edge
 TB_HOME_W = 56  # back-to-connection button at the left edge
 
 
@@ -275,7 +277,7 @@ class SimControlApp:
     def __init__(self) -> None:
         self.link = SimLink()
         self.view_area = ViewArea(self.link.call, lambda: self.link.connected,
-                                  lambda: self.status.get("mode", ""))
+                                  lambda: self.status.get("mode", ""), lambda: self.status.get("state", ""))
         self.send_area = SendArea(self.link.call, lambda: self.link.connected,
                                   lambda: dpg.get_value("in_host").strip(), self.view_area.message_on_port)
         self.examples_area = ExamplesArea(self.link.call, lambda: self.link.connected)
@@ -367,6 +369,13 @@ class SimControlApp:
                 dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 10, 6)
                 dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 8, 8)
                 dpg.add_theme_style(dpg.mvStyleVar_CellPadding, 10, 4)
+            # Disabled buttons look disabled: dim, no hover or press colour (DearPyGui keeps the
+            # enabled look otherwise, so a refused click felt like a click that did nothing)
+            with dpg.theme_component(dpg.mvButton, enabled_state=False):
+                dpg.add_theme_color(dpg.mvThemeCol_Button, (40, 39, 47))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (40, 39, 47))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (40, 39, 47))
+                dpg.add_theme_color(dpg.mvThemeCol_Text, (95, 96, 106))
         dpg.bind_theme(theme)
         with dpg.theme(tag="th_primary"):
             with dpg.theme_component(dpg.mvButton):
@@ -493,6 +502,16 @@ class SimControlApp:
                         dpg.add_text("", tag="tb_conn", color=C_MUTED)
                 with dpg.child_window(tag="tb_ctrl", width=TB_CTRL_W, height=40, border=False, no_scrollbar=True):
                     with dpg.group(horizontal=True):
+                        # Scenario mode: interfaces are switched in EDIT; ▶ itself goes to PLAY mode first
+                        dpg.add_button(tag="tb_mode_edit", label="편집", width=52,
+                                       callback=lambda: self._set_mode("SCENARIO_MODE_EDIT"))
+                        with dpg.tooltip("tb_mode_edit"):
+                            dpg.add_text("편집 모드 — 인터페이스 켜기/끄기, 센서 속성 변경")
+                        dpg.add_button(tag="tb_mode_play", label="재생", width=52,
+                                       callback=lambda: self._set_mode("SCENARIO_MODE_PLAY"))
+                        with dpg.tooltip("tb_mode_play"):
+                            dpg.add_text("재생 모드 — ▶ 로 시나리오 실행 (▶ 는 재생 모드로 먼저 바꿉니다)")
+                        dpg.add_spacer(width=6)
                         # Play and pause share one button (▶ / ||); the state text sits after the buttons so
                         # its length never moves them.
                         dpg.add_button(tag="tb_play", label="▶", width=40, callback=self._play_pause)
@@ -737,6 +756,11 @@ class SimControlApp:
         dpg.set_value("tb_state", f"{mode} · {label}" if mode else label)
         dpg.configure_item("tb_state", color=color)
         dpg.configure_item("tb_dot", color=color)
+        cur_mode = status.get("mode", "")
+        if cur_mode != getattr(self, "_mode_shown", None):
+            self._mode_shown = cur_mode
+            dpg.bind_item_theme("tb_mode_edit", "th_selected" if cur_mode == "SCENARIO_MODE_EDIT" else 0)
+            dpg.bind_item_theme("tb_mode_play", "th_selected" if cur_mode == "SCENARIO_MODE_PLAY" else 0)
         playing = state == "SCENARIO_STATE_PLAYING"
         dpg.configure_item("tb_play", label="||" if playing else "▶")
         dpg.bind_item_theme("tb_play", 0 if playing else "th_play_icon")
@@ -793,6 +817,47 @@ class SimControlApp:
             self.link.call("ControlScenario", action=action)
         _run_async(run, lambda _r: log_store.info("재생", action.replace("SCENARIO_ACTION_", "")),
                    lambda e: log_store.error("재생", f"{action} 실패: {e}"))
+
+    @staticmethod
+    def _item_name(item: Any) -> str:
+        try:
+            return (dpg.get_item_alias(item) or str(item)) if isinstance(item, int) else str(item)
+        except Exception:
+            return str(item)
+
+    def _run_callbacks(self, jobs: Any) -> None:
+        """dpg.run_callbacks with a trace line per callback (sender, time taken)."""
+        if not jobs:
+            return
+        import inspect
+        for job in jobs:
+            if job[0] is None:
+                continue
+            t0 = time.perf_counter()
+            n = len(inspect.signature(job[0]).parameters)
+            job[0](*[job[i + 1] for i in range(n)])
+            diag.write(f"callback {self._item_name(job[1])} {(time.perf_counter() - t0) * 1000:.0f}ms")
+
+    def _trace_mouse(self) -> None:
+        """A trace line per left press: where, and which window DearPyGui calls active. Presses with no
+        callback after them, in a freeze, show up as presses without callback lines."""
+        down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
+        if down and not getattr(self, "_trace_down", False):
+            x, y = dpg.get_mouse_pos(local=False)
+            try:
+                win = self._item_name(dpg.get_active_window())
+            except Exception:
+                win = "?"
+            diag.write(f"press ({x:.0f},{y:.0f}) active={win} frame={dpg.get_frame_count()}")
+        self._trace_down = down
+
+    def _set_mode(self, mode: str) -> None:
+        if self.status.get("mode") == mode:
+            return
+        word = "편집" if mode == "SCENARIO_MODE_EDIT" else "재생"
+        _run_async(lambda: self.link.call("SetScenarioMode", mode=mode),
+                   lambda _r: log_store.info("재생", f"{word} 모드로 전환"),
+                   lambda e: log_store.error("재생", f"{word} 모드 전환 실패: {e}"))
 
     def _show_stepper(self) -> None:
         st = self.stepper
@@ -971,7 +1036,8 @@ class SimControlApp:
         self.build()
         win = user_state.get("window", {}) or {}
         dpg.create_viewport(title=TITLE, width=int(win.get("w", 1440)), height=int(win.get("h", 900)),
-                            min_width=960, min_height=640)
+                            min_width=960, min_height=640,
+                            small_icon=_app_icon_path(), large_icon=_app_icon_path())
         dpg.set_viewport_resize_callback(lambda: self._apply_layout())
         dpg.setup_dearpygui()
         dpg.show_viewport()
@@ -983,24 +1049,34 @@ class SimControlApp:
         log_store.info("앱", "SimControl 시작")
         last_error = ""
         _start_watchdog(self)
+        diag.start()
+        steps = diag.StepTimer()
         while dpg.is_dearpygui_running():
             self._heartbeat = time.monotonic()
+            steps.begin()
             # An exception here used to end the loop and leave a frozen window; report it and keep going.
             try:
-                dpg.run_callbacks(dpg.get_callback_queue())
+                self._trace_mouse()
+                self._run_callbacks(dpg.get_callback_queue())
+                steps.mark("callbacks")
                 ui_queue.drain()
+                steps.mark("queue")
                 self._pump_log()
+                steps.mark("log")
                 self.view_area.tick()
+                steps.mark("view")
                 self.send_area.tick(self.area == "send")
                 self.examples_area.tick(self.area == "examples")
                 self.replay_area.tick(self.area == "replay")
                 self.automation_area.tick(self.area == "automation")
                 self.recorder.tick()
                 self._tick_rec_button()
+                steps.mark("areas")
                 if time.monotonic() - self._last_capture > 1.0 and not getattr(self, "_reset_done", False):
                     self._last_capture = time.monotonic()
                     self._capture_state()
                     user_state.tick()
+                steps.mark("state")
             except Exception:
                 text = traceback.format_exc()
                 if text != last_error:
@@ -1009,6 +1085,8 @@ class SimControlApp:
                     log_store.error("앱", text.strip().splitlines()[-1])
                     _write_error_log(text)
             dpg.render_dearpygui_frame()
+            steps.mark("render")
+            steps.report()
         if not getattr(self, "_reset_done", False):
             self._capture_state()
             user_state.save()
@@ -1021,6 +1099,19 @@ class SimControlApp:
         self.stepper.shutdown()
         self.link.close()
         dpg.destroy_context()
+
+
+def _app_icon_path() -> str:
+    """Window/taskbar icon: the console logo, converted to ICO when missing or older than the PNG."""
+    src = _ASSET_DIR / "Logo_SIM_V2_1_Console_80X80.PNG"
+    ico = _ASSET_DIR / "logo_console.ico"
+    if src.exists() and (not ico.exists() or ico.stat().st_mtime < src.stat().st_mtime):
+        try:
+            from PIL import Image
+            Image.open(src).save(ico, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64)])
+        except Exception:
+            pass
+    return str(ico) if ico.exists() else ""
 
 
 def main() -> None:
