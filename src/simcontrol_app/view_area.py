@@ -629,15 +629,6 @@ class ViewArea:
                     off.append(cam)
             st.output_off = ", ".join(off)
 
-    def _src_click_handler(self, name: str) -> int:
-        """One handler registry per stream name, kept across list rebuilds."""
-        regs = self.__dict__.setdefault("_src_handlers", {})
-        if name not in regs:
-            with dpg.item_handler_registry() as reg:
-                dpg.add_item_clicked_handler(callback=lambda s, a, u: self._select_src(u), user_data=name)
-            regs[name] = reg
-        return regs[name]
-
     def _select_src(self, name: str) -> None:
         self._src_selected = name
         self._paint_src_selection()
@@ -675,23 +666,22 @@ class ViewArea:
             # stack is shared with the UI loop, so rows could land in another table (the log)
             row = dpg.add_table_row(parent="va_src_table")
             self._src_rows[st.name] = row
-            click = self._src_click_handler(st.name)
             owner = f" · {', '.join(st.entities)}" if st.entities else ""
             # A click on the row's text selects it (highlighted); buttons keep their own clicks
-            for text in (st.kind, f"{st.name}{owner}  ({st.template})", str(st.port)):
-                dpg.bind_item_handler_registry(dpg.add_text(text, parent=row), click)
             c: Dict[str, int] = {}
+            for n, text in enumerate((st.kind, f"{st.name}{owner}  ({st.template})", str(st.port))):
+                t = dpg.add_text(text, parent=row)
+                if n == 0:
+                    c["first"] = t  # its top edge locates the row for a click anywhere on it
             # Two settings, both needed for data: the interface (network setting, EDIT mode only) and
             # the sensor's output option (settings_json, any mode). Each column shows and switches one.
             c["if_text"] = dpg.add_text("", parent=row)
-            dpg.bind_item_handler_registry(c["if_text"], click)
             with dpg.group(horizontal=True, parent=row):
                 c["if_btn"] = dpg.add_button(label="", small=True, width=48,
                                              callback=lambda s, a, u: self._set_active(u), user_data=st.name)
                 with dpg.tooltip(c["if_btn"]):
                     c["if_tip"] = dpg.add_text("")
             c["out_text"] = dpg.add_text("-", color=C_FAINT, parent=row)
-            dpg.bind_item_handler_registry(c["out_text"], click)
             with dpg.group(horizontal=True, parent=row):
                 if st.output_key:
                     with dpg.tooltip(c["out_text"]):
@@ -1275,6 +1265,33 @@ class ViewArea:
 
     # ---- inspector ----------------------------------------------------------
 
+    def _tick_src_click(self) -> None:
+        """Select the stream row under a click, anywhere on the row. Clicked handlers on the cell texts
+        fired only on the glyphs themselves, so most clicks missed; the row is found from the mouse
+        height against each row's first cell instead."""
+        down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
+        pressed = down and not getattr(self, "_src_mouse_down", False)
+        self._src_mouse_down = down
+        if not pressed or not self._src_cells or not dpg.is_item_shown("va_sources"):
+            return
+        if not dpg.is_item_hovered("va_sources"):
+            return
+        y = dpg.get_mouse_pos(local=False)[1]
+        tops = []
+        for name, c in self._src_cells.items():
+            if dpg.is_item_visible(c["first"]):
+                tops.append((dpg.get_item_rect_min(c["first"])[1], name))
+        tops.sort()
+        hit = None
+        for n, (top, name) in enumerate(tops):
+            # A row runs from a little above its text to the next row's start
+            bottom = tops[n + 1][0] - 6 if n + 1 < len(tops) else top + 30
+            if top - 8 <= y < bottom:
+                hit = name
+                break
+        if hit:
+            self._select_src(hit)
+
     def _tick_split(self) -> None:
         # The bar's own press is not reliable in the main loop: track the mouse instead (as the API area)
         down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
@@ -1293,6 +1310,7 @@ class ViewArea:
     def tick(self) -> None:
         """Called once per frame from the UI loop; refreshes rates and the inspector twice a second."""
         self._tick_split()
+        self._tick_src_click()
         now = time.monotonic()
         if now - self._last_inspect < 0.5:
             return
