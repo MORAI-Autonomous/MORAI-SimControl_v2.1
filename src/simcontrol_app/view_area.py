@@ -198,7 +198,7 @@ def interval_stats(arrivals: List[float], target_hz: int) -> Dict[str, Any]:
 
 # Camera settings_json key of the output each camera template sends
 CAMERA_OUTPUT_KEY = {
-    "Camera Compressed": "imageType_Compressed", "Camera RGB Raw": "imageType_Raw", "Camera Depth": "imageType_Depth",
+    "Camera Compressed": "imageType_Compressed", "Camera RGB Raw": "imageType_Rgb", "Camera Depth": "imageType_Depth",
     "Camera Semantic": "imageType_Semantic", "Camera Instance": "imageType_Instance", "Camera H264": "imageType_H264",
     "Camera Bounding Box 2D": "bBOX_2D", "Camera Bounding Box 3D": "bBOX_3D",
 }
