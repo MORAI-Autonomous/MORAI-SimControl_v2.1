@@ -259,6 +259,7 @@ class ViewArea:
                                    policy=dpg.mvTable_SizingStretchProp, scrollY=True, height=-1,
                                    freeze_rows=1):  # the header row stays while the list scrolls
                         # Fixed widths so the state columns stay put; the name takes the rest
+                        dpg.add_table_column(label="#", width_fixed=True, init_width_or_weight=32)
                         dpg.add_table_column(label="종류", width_fixed=True, init_width_or_weight=80)
                         dpg.add_table_column(label="네트워크 · 템플릿", width_stretch=True, init_width_or_weight=1.0)
                         dpg.add_table_column(label="포트", width_fixed=True, init_width_or_weight=70)
@@ -662,10 +663,11 @@ class ViewArea:
         self._src_rows: Dict[str, int] = {}
         self._src_cells: Dict[str, Dict[str, int]] = {}
         self._src_shape_built = self._src_shape(streams)
-        for st in streams:
+        for no, st in enumerate(streams, 1):
             # Explicit parents only: callbacks run on DearPyGui's own thread, and the implicit container
             # stack is shared with the UI loop, so rows could land in another table (the log)
             row = dpg.add_table_row(parent="va_src_table")
+            dpg.add_text(str(no), color=C_FAINT, parent=row)
             self._src_rows[st.name] = row
             owner = f" · {', '.join(st.entities)}" if st.entities else ""
             # A click on the row's text selects it (highlighted); buttons keep their own clicks
