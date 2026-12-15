@@ -252,14 +252,15 @@ class ViewArea:
                         dpg.add_text("", tag="va_src_note", color=C_FAINT)
                     with dpg.table(tag="va_src_table", header_row=True, row_background=True,
                                    policy=dpg.mvTable_SizingStretchProp, scrollY=True, height=-1):
-                        dpg.add_table_column(label="종류", init_width_or_weight=0.8)
-                        dpg.add_table_column(label="네트워크 · 템플릿", init_width_or_weight=3.0)
-                        dpg.add_table_column(label="포트", init_width_or_weight=0.8)
-                        dpg.add_table_column(label="인터페이스 상태", init_width_or_weight=0.9)
-                        dpg.add_table_column(label="인터페이스 On/Off", init_width_or_weight=0.9)
-                        dpg.add_table_column(label="센서 출력 상태", init_width_or_weight=0.9)
-                        dpg.add_table_column(label="센서 출력 On/Off", init_width_or_weight=0.9)
-                        dpg.add_table_column(label="", init_width_or_weight=1.0)
+                        # Fixed widths so the state columns stay put; the name takes the rest
+                        dpg.add_table_column(label="종류", width_fixed=True, init_width_or_weight=80)
+                        dpg.add_table_column(label="네트워크 · 템플릿", width_stretch=True, init_width_or_weight=1.0)
+                        dpg.add_table_column(label="포트", width_fixed=True, init_width_or_weight=70)
+                        dpg.add_table_column(label="인터페이스 상태", width_fixed=True, init_width_or_weight=130)
+                        dpg.add_table_column(label="인터페이스 On/Off", width_fixed=True, init_width_or_weight=140)
+                        dpg.add_table_column(label="센서 출력 상태", width_fixed=True, init_width_or_weight=130)
+                        dpg.add_table_column(label="센서 출력 On/Off", width_fixed=True, init_width_or_weight=140)
+                        dpg.add_table_column(label="", width_fixed=True, init_width_or_weight=80)
                 dpg.add_text("소스를 추가하면 여기에 뷰가 생깁니다.", tag="va_empty", color=C_FAINT)
                 with dpg.group(tag="va_main"):
                     with dpg.group(tag="va_grid"):
@@ -617,22 +618,48 @@ class ViewArea:
                     off.append(cam)
             st.output_off = ", ".join(off)
 
+    def _src_click_handler(self, name: str) -> int:
+        """One handler registry per stream name, kept across list rebuilds."""
+        regs = self.__dict__.setdefault("_src_handlers", {})
+        if name not in regs:
+            with dpg.item_handler_registry() as reg:
+                dpg.add_item_clicked_handler(callback=lambda s, a, u: self._select_src(u), user_data=name)
+            regs[name] = reg
+        return regs[name]
+
+    def _select_src(self, name: str) -> None:
+        self._src_selected = name
+        self._paint_src_selection()
+
+    def _paint_src_selection(self) -> None:
+        sel = getattr(self, "_src_selected", "")
+        rows = dpg.get_item_children("va_src_table", 1) or []
+        for i, row in enumerate(rows):
+            if row == self._src_rows.get(sel):
+                dpg.highlight_table_row("va_src_table", i, (38, 56, 92))
+            else:
+                dpg.unhighlight_table_row("va_src_table", i)
+
     def _fill_sources(self, streams: List[Stream]) -> None:
         self.streams = streams
         dpg.delete_item("va_src_table", children_only=True, slot=1)
+        self._src_rows: Dict[str, int] = {}
         open_ports = {v.stream.port for v in self.views if v}
         for st in streams:
             # Explicit parents only: callbacks run on DearPyGui's own thread, and the implicit container
             # stack is shared with the UI loop, so rows could land in another table (the log)
             row = dpg.add_table_row(parent="va_src_table")
-            dpg.add_text(st.kind, parent=row)
+            self._src_rows[st.name] = row
             owner = f" · {', '.join(st.entities)}" if st.entities else ""
-            dpg.add_text(f"{st.name}{owner}  ({st.template})", parent=row)
-            dpg.add_text(str(st.port), parent=row)
+            # A click on the row's text selects it (highlighted); buttons keep their own clicks
+            for text in (st.kind, f"{st.name}{owner}  ({st.template})", str(st.port)):
+                dpg.bind_item_handler_registry(dpg.add_text(text, parent=row), self._src_click_handler(st.name))
             # Two settings, both needed for data: the interface (network setting, EDIT mode only) and
             # the sensor's output option (settings_json, any mode). Each column shows and switches one.
             edit = getattr(self, "_edit_mode", False)
-            dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT, parent=row)
+            dpg.bind_item_handler_registry(
+                dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT, parent=row),
+                self._src_click_handler(st.name))
             with dpg.group(horizontal=True, parent=row):
                 b = dpg.add_button(label="끄기" if st.active else "켜기", small=True, enabled=edit,
                                    callback=lambda s, a, u: self._set_active(u, not u.active), user_data=st)
@@ -640,11 +667,13 @@ class ViewArea:
                     dpg.add_text("인터페이스 설정 (Activate)" +
                                  ("" if edit else "\n편집 모드에서만 바꿀 수 있습니다 (상단 [편집])"))
             if not st.output_key:
-                dpg.add_text("-", color=C_FAINT, parent=row)
+                dpg.bind_item_handler_registry(dpg.add_text("-", color=C_FAINT, parent=row),
+                                               self._src_click_handler(st.name))
                 dpg.add_text("", parent=row)
             else:
                 on = not st.output_off
                 t = dpg.add_text("● 켜짐" if on else "○ 꺼짐", color=C_PASS if on else C_WARN, parent=row)
+                dpg.bind_item_handler_registry(t, self._src_click_handler(st.name))
                 with dpg.tooltip(t):
                     dpg.add_text(f"센서 속성 {st.output_key}" +
                                  ("" if on else f"\n{st.output_off} 이 이 데이터를 만들지 않아 보낼 것이 없습니다"))
@@ -659,6 +688,7 @@ class ViewArea:
                 dpg.add_button(label="추가", callback=lambda s, a, u: self.add_view(u), user_data=st, parent=row)
             else:
                 dpg.add_text("다음 단계", color=C_FAINT, parent=row)
+        self._paint_src_selection()
         n_cam = sum(1 for s in streams if s.supported)
         dpg.set_value("va_src_note", f"{len(streams)}개 · 표시 가능 {n_cam}개")
 
