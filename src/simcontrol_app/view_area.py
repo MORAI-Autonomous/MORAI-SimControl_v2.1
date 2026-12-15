@@ -598,7 +598,7 @@ class ViewArea:
                                    callback=lambda s, a, u: self._set_active(u, not u.active), user_data=st)
                 if not edit:
                     with dpg.tooltip(b):
-                        dpg.add_text("편집 모드에서만 바꿀 수 있습니다")
+                        dpg.add_text("편집 모드에서만 바꿀 수 있습니다 (상단 [편집])")
             if st.port in open_ports:
                 dpg.add_text("표시 중", color=C_ACCENT, parent=row)
             elif st.supported:
@@ -1208,15 +1208,15 @@ class ViewArea:
         edit = self._get_mode() == "SCENARIO_MODE_EDIT"
         if not cur.active:
             return ("interface is off",
-                    "Turn it on in the stream list" if edit else "Switch to EDIT mode, then turn it on",
-                    "인터페이스 꺼짐 — " + ("목록에서 [켜기]" if edit else "편집 모드에서 [켜기]"))
+                    "Turn it on in the stream list" if edit else "Press EDIT (top bar), then turn it on",
+                    "인터페이스 꺼짐 — " + ("목록에서 [켜기]" if edit else "상단 [편집] 후 [켜기]"))
         if view.output_off:
             return (f"{view.output_off} output off",
-                    "Turn the interface off and on again" if edit else "Switch to EDIT mode, then turn the interface on",
-                    f"{view.output_off} 출력 꺼짐 — 편집 모드에서 인터페이스 [켜기]")
+                    "Turn the interface off and on again" if edit else "Press EDIT (top bar), then turn the interface on",
+                    f"{view.output_off} 출력 꺼짐 — 상단 [편집] 후 인터페이스 [켜기]")
         mode, state = self._get_mode(), self._get_state()
         if mode and mode != "SCENARIO_MODE_PLAY":
-            return ("scenario is in EDIT mode", "Switch to PLAY mode and press Play", "편집 모드 — 재생 모드로 전환 후 ▶")
+            return ("scenario is in EDIT mode", "Press Play", "편집 모드 — ▶ 플레이 (재생 모드로 자동 전환)")
         if state and state != "SCENARIO_STATE_PLAYING":
             paused = state == "SCENARIO_STATE_PAUSED"
             return (f"scenario is {'paused' if paused else 'stopped'}", "Press Play",

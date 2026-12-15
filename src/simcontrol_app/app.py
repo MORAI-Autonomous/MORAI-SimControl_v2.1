@@ -93,7 +93,7 @@ def _write_error_log(text: str) -> None:
         pass
 
 
-TB_CTRL_W = 480  # play/pause, stop and the run state, kept at the right edge
+TB_CTRL_W = 600  # EDIT/PLAY mode, play/pause, stop and the run state, kept at the right edge
 TB_HOME_W = 56  # back-to-connection button at the left edge
 
 
@@ -494,6 +494,16 @@ class SimControlApp:
                         dpg.add_text("", tag="tb_conn", color=C_MUTED)
                 with dpg.child_window(tag="tb_ctrl", width=TB_CTRL_W, height=40, border=False, no_scrollbar=True):
                     with dpg.group(horizontal=True):
+                        # Scenario mode: interfaces are switched in EDIT; ▶ itself goes to PLAY mode first
+                        dpg.add_button(tag="tb_mode_edit", label="편집", width=52,
+                                       callback=lambda: self._set_mode("SCENARIO_MODE_EDIT"))
+                        with dpg.tooltip("tb_mode_edit"):
+                            dpg.add_text("편집 모드 — 인터페이스 켜기/끄기, 센서 속성 변경")
+                        dpg.add_button(tag="tb_mode_play", label="재생", width=52,
+                                       callback=lambda: self._set_mode("SCENARIO_MODE_PLAY"))
+                        with dpg.tooltip("tb_mode_play"):
+                            dpg.add_text("재생 모드 — ▶ 로 시나리오 실행 (▶ 는 재생 모드로 먼저 바꿉니다)")
+                        dpg.add_spacer(width=6)
                         # Play and pause share one button (▶ / ||); the state text sits after the buttons so
                         # its length never moves them.
                         dpg.add_button(tag="tb_play", label="▶", width=40, callback=self._play_pause)
@@ -738,6 +748,11 @@ class SimControlApp:
         dpg.set_value("tb_state", f"{mode} · {label}" if mode else label)
         dpg.configure_item("tb_state", color=color)
         dpg.configure_item("tb_dot", color=color)
+        cur_mode = status.get("mode", "")
+        if cur_mode != getattr(self, "_mode_shown", None):
+            self._mode_shown = cur_mode
+            dpg.bind_item_theme("tb_mode_edit", "th_selected" if cur_mode == "SCENARIO_MODE_EDIT" else 0)
+            dpg.bind_item_theme("tb_mode_play", "th_selected" if cur_mode == "SCENARIO_MODE_PLAY" else 0)
         playing = state == "SCENARIO_STATE_PLAYING"
         dpg.configure_item("tb_play", label="||" if playing else "▶")
         dpg.bind_item_theme("tb_play", 0 if playing else "th_play_icon")
@@ -794,6 +809,14 @@ class SimControlApp:
             self.link.call("ControlScenario", action=action)
         _run_async(run, lambda _r: log_store.info("재생", action.replace("SCENARIO_ACTION_", "")),
                    lambda e: log_store.error("재생", f"{action} 실패: {e}"))
+
+    def _set_mode(self, mode: str) -> None:
+        if self.status.get("mode") == mode:
+            return
+        word = "편집" if mode == "SCENARIO_MODE_EDIT" else "재생"
+        _run_async(lambda: self.link.call("SetScenarioMode", mode=mode),
+                   lambda _r: log_store.info("재생", f"{word} 모드로 전환"),
+                   lambda e: log_store.error("재생", f"{word} 모드 전환 실패: {e}"))
 
     def _show_stepper(self) -> None:
         st = self.stepper
