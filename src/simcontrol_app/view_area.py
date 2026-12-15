@@ -204,6 +204,9 @@ CAMERA_OUTPUT_KEY = {
 }
 
 
+SRC_H_DEFAULT, SRC_H_MIN = 225, 110
+
+
 class ViewArea:
     def __init__(self, call: Callable[..., Dict[str, Any]], is_connected: Callable[[], bool],
                  get_mode: Callable[[], str] = lambda: "", get_state: Callable[[], str] = lambda: "") -> None:
@@ -216,6 +219,7 @@ class ViewArea:
         self.streams: List[Stream] = []
         self.views: List[Optional[View]] = [None] * MAX_VIEWS
         self.layout = "2x2"
+        self.src_h = SRC_H_DEFAULT  # list height, dragged with the bar under it
         self.selected: Optional[int] = None
         self._last_inspect = 0.0
         self.width = 900
@@ -245,7 +249,7 @@ class ViewArea:
                                        callback=lambda s, a, u: self._set_layout(u), user_data=key)
                     dpg.add_spacer(width=16)
                     dpg.add_button(tag="va_btn_freeze", label="모두 정지", callback=self._freeze_all)
-                with dpg.child_window(tag="va_sources", height=225, show=True, border=True):
+                with dpg.child_window(tag="va_sources", height=self.src_h, show=True, border=True):
                     with dpg.group(horizontal=True):
                         dpg.add_text("시뮬레이터가 보내는 데이터 스트림", color=C_TEXT)
                         dpg.add_button(label="새로 고침", callback=self.refresh_sources)
@@ -261,6 +265,10 @@ class ViewArea:
                         dpg.add_table_column(label="센서 출력 상태", width_fixed=True, init_width_or_weight=130)
                         dpg.add_table_column(label="센서 출력 On/Off", width_fixed=True, init_width_or_weight=140)
                         dpg.add_table_column(label="", width_fixed=True, init_width_or_weight=80)
+                # Drag this bar to share the height between the list and the views
+                dpg.add_button(tag="va_split", label="", width=-1, height=6)
+                with dpg.tooltip("va_split"):
+                    dpg.add_text("끌어서 목록 / 뷰 높이 조절")
                 dpg.add_text("소스를 추가하면 여기에 뷰가 생깁니다.", tag="va_empty", color=C_FAINT)
                 with dpg.group(tag="va_main"):
                     with dpg.group(tag="va_grid"):
@@ -479,12 +487,14 @@ class ViewArea:
                           "chart_hidden": v.chart_hidden, "rx": rx})
         sel = self.views[self.selected] if self.selected is not None else None
         return {"layout": self.layout, "views": views, "selected": sel.stream.name if sel else "",
-                "sources": bool(dpg.does_item_exist("va_sources") and dpg.is_item_shown("va_sources"))}
+                "sources": bool(dpg.does_item_exist("va_sources") and dpg.is_item_shown("va_sources")),
+                "sources_h": self.src_h}
 
     def restore_state(self, state: Optional[Dict[str, Any]]) -> None:
         """Close the views and reopen the saved ones (by network name) when the list next arrives."""
         self.stop_all()
         self._pending_state = state or {}
+        self.src_h = int(self._pending_state.get("sources_h", SRC_H_DEFAULT) or SRC_H_DEFAULT)
         self._set_layout(self._pending_state.get("layout", "2x2"))
         if self._pending_state.get("sources", True) != dpg.is_item_shown("va_sources"):
             self._toggle_sources()
@@ -1173,7 +1183,12 @@ class ViewArea:
         dpg.configure_item("va_left", width=left_w, height=left_h)
         dpg.configure_item("va_inspect", width=INSPECT_W if side else width,
                            height=height if side else INSPECT_BELOW_H)
-        sources_h = 235 if dpg.is_item_shown("va_sources") else 0
+        shown_src = dpg.is_item_shown("va_sources")
+        dpg.configure_item("va_split", show=shown_src)
+        # The list may not take so much that the views fall under their minimum height
+        self.src_h = int(max(SRC_H_MIN, min(self.src_h, left_h - 60 - 14 - 180)))
+        dpg.configure_item("va_sources", height=self.src_h)
+        sources_h = self.src_h + 10 + 14 if shown_src else 0
         grid_w = left_w
         grid_h = left_h - 60 - sources_h
         box_w = int((grid_w - 24 - 8 * (cols - 1)) / cols)
@@ -1218,8 +1233,24 @@ class ViewArea:
 
     # ---- inspector ----------------------------------------------------------
 
+    def _tick_split(self) -> None:
+        # The bar's own press is not reliable in the main loop: track the mouse instead (as the API area)
+        down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
+        if down and not getattr(self, "_dragging", False) and dpg.is_item_hovered("va_split"):
+            self._dragging = True
+            self._drag_from = (dpg.get_mouse_pos(local=False)[1], self.src_h)
+        elif not down:
+            self._dragging = False
+        if getattr(self, "_dragging", False):
+            y0, h0 = self._drag_from
+            h = int(h0 + dpg.get_mouse_pos(local=False)[1] - y0)
+            if abs(h - self.src_h) >= 2:
+                self.src_h = h
+                self._apply_views()
+
     def tick(self) -> None:
         """Called once per frame from the UI loop; refreshes rates and the inspector twice a second."""
+        self._tick_split()
         now = time.monotonic()
         if now - self._last_inspect < 0.5:
             return
