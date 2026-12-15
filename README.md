@@ -21,8 +21,12 @@ The repository also includes:
 
 | Application | Purpose | Run |
 |---|---|---|
-| **MORAI Interface Console** | Full TCP/UDP interface testing, monitoring, control, sensors, and driving examples | `python morai_interface_console.py` |
-| **MORAI Simulation Control** | Lightweight simulator and scenario control | `python simulation_control.py` |
+| **MORAI SimControl** (default) | Simulator and scenario control, sensor stream views, interface on/off, driving examples, Automation API tests | `python morai_simcontrol.py` |
+| MORAI Interface Console (legacy) | Previous full GUI; kept for existing users, no new features | `python morai_interface_console.py` |
+| MORAI Simulation Control (legacy) | Previous lightweight GUI; kept for existing users, no new features | `python simulation_control.py` |
+
+New work goes into MORAI SimControl. The legacy applications print a notice at
+start and will be removed once SimControl covers what they do.
 
 ## Requirements
 
@@ -183,7 +187,7 @@ under the folder the simulator was started from.
 | `gen/gen_tcp_docs.py` | [`docs/tcp-api.md`](docs/tcp-api.md) for the legacy TCP API (`--check` in CI) |
 | `gen/export_sensor_defaults.py` | Every sensor model's default settings, for the simulator repository |
 
-## Interface Console Features
+## Interface Console Features (legacy)
 
 - `UDP Monitor`: Receive and inspect UDP payloads from `.tmpl` files.
 - `UDP Control`: Build and send UDP control payloads.
@@ -196,7 +200,7 @@ under the folder the simulator was started from.
 - `File Playback`: Replay manual-control CSV data: `Time [sec]`, `Acc [0~1]`, `Brk [0~1]`, `SWA [deg]` per row (example: `examples/file_playback_sample.csv`, where the file dialog opens).
 - `Transform Playback`: Replay transform-control CSV data.
 
-## Simulation Control Features
+## Simulation Control Features (legacy)
 
 - Account login and remembered authentication
 - Rendering and Headless simulator launch
@@ -219,8 +223,10 @@ resolved by file name so panels do not need to know their exact subfolder.
 ## Project Structure
 
 ```text
-morai_interface_console.py       Full GUI entry point
-simulation_control.py            Lightweight GUI entry point
+morai_simcontrol.py              SimControl entry point (default)
+src/simcontrol_app/              SimControl application
+morai_interface_console.py       Legacy full GUI entry point
+simulation_control.py            Legacy lightweight GUI entry point
 src/morai_interface_console_main.py
 src/simulation_control_gui_main.py
 src/transport/                   TCP protocol and transport
@@ -251,7 +257,7 @@ Offline, no simulator needed:
 ```bash
 python tools/gen/gen_tcp_docs.py --check
 python -m pytest tests
-python -m compileall -q morai_interface_console.py simulation_control.py sitecustomize.py src tools tests
+python -m compileall -q morai_simcontrol.py morai_interface_console.py simulation_control.py sitecustomize.py src tools tests
 ```
 
 Against a running simulator: the [automated tests](#automated-tests)

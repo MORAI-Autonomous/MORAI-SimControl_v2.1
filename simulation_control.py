@@ -10,5 +10,12 @@ if str(_SRC_DIR) not in sys.path:
 from simulation_control_gui_main import main
 
 
+_LEGACY_NOTICE = (
+    "[legacy] MORAI Simulation Control is the previous GUI and gets no new features. "
+    "Use MORAI SimControl instead: python morai_simcontrol.py"
+)
+
+
 if __name__ == "__main__":
+    print(_LEGACY_NOTICE, file=sys.stderr)
     raise SystemExit(main())
