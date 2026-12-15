@@ -256,7 +256,8 @@ class ViewArea:
                         dpg.add_button(label="새로 고침", callback=self.refresh_sources)
                         dpg.add_text("", tag="va_src_note", color=C_FAINT)
                     with dpg.table(tag="va_src_table", header_row=True, row_background=True,
-                                   policy=dpg.mvTable_SizingStretchProp, scrollY=True, height=-1):
+                                   policy=dpg.mvTable_SizingStretchProp, scrollY=True, height=-1,
+                                   freeze_rows=1):  # the header row stays while the list scrolls
                         # Fixed widths so the state columns stay put; the name takes the rest
                         dpg.add_table_column(label="종류", width_fixed=True, init_width_or_weight=80)
                         dpg.add_table_column(label="네트워크 · 템플릿", width_stretch=True, init_width_or_weight=1.0)
