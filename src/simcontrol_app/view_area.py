@@ -369,7 +369,7 @@ class ViewArea:
             for n, key in enumerate(keys):
                 with dpg.table_row():
                     dpg.add_text(key, color=C_FAINT, tag=f"{prefix}k{n}")
-                    dpg.add_text("-", tag=f"{prefix}{n}")
+                    dpg.add_text("-", tag=f"{prefix}{n}", wrap=0)  # long values wrap inside the cell
 
     def _install_lidar_mouse(self) -> None:
         self._drag_slot: Optional[int] = None
@@ -1284,9 +1284,11 @@ class ViewArea:
         self._src_mouse_down = down
         if not pressed or not self._src_cells or not dpg.is_item_shown("va_sources"):
             return
-        if not dpg.is_item_hovered("va_sources"):
+        # Hover tests miss here (the table scrolls in its own child window): compare with the list's box
+        mx, y = dpg.get_mouse_pos(local=False)
+        (x0, y0), (w, h) = dpg.get_item_rect_min("va_sources"), dpg.get_item_rect_size("va_sources")
+        if not (x0 <= mx < x0 + w - 16 and y0 <= y < y0 + h):  # 16: leave the scroll bar alone
             return
-        y = dpg.get_mouse_pos(local=False)[1]
         tops = []
         for name, c in self._src_cells.items():
             if dpg.is_item_visible(c["first"]):
