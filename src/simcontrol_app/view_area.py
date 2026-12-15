@@ -80,6 +80,7 @@ class Stream:
     hz: int
     active: bool
     entities: List[str]
+    output_off: str = ""  # cameras whose output for this stream is off ("Camera_1"), read with the list
 
     @property
     def tmpl_path(self) -> Optional[str]:
@@ -528,11 +529,15 @@ class ViewArea:
             self.refresh_sources()
         self._apply_views()
 
-    def refresh_sources(self) -> None:
+    def refresh_sources(self, quiet: bool = False) -> None:
+        """Reload the stream list. quiet: a background check that rebuilds the table only when
+        something changed (a reload in the simulator resets interfaces and camera outputs)."""
         if not self._is_connected():
-            dpg.set_value("va_src_note", "연결되어 있지 않습니다")
+            if not quiet:
+                dpg.set_value("va_src_note", "연결되어 있지 않습니다")
             return
-        dpg.set_value("va_src_note", "불러오는 중…")
+        if not quiet:
+            dpg.set_value("va_src_note", "불러오는 중…")
 
         def work() -> List[Stream]:
             nets = self._call("ListNetworks").get("networks", [])
@@ -561,6 +566,7 @@ class ViewArea:
                                   port=int(addr.get("port", 0)), ip=addr.get("ip", ""),
                                   hz=int(n.get("hz", 0)), active=bool(n.get("active")),
                                   entities=list(n.get("entity_ids", []))))
+            self._read_outputs(out)
             return out
 
         def worker() -> None:
@@ -572,11 +578,39 @@ class ViewArea:
                 if "NOTHING_LOADED" in str(exc):
                     ui_queue.post(lambda: dpg.set_value("va_src_note", "Suite 를 열면 스트림이 표시됩니다"))
                     return
+                if quiet:
+                    return  # the background check stays silent; the next one tries again
                 ui_queue.post(lambda e=exc: (dpg.set_value("va_src_note", f"실패: {e}"),
                                              log_store.error("보기", f"ListNetworks 실패: {e}")))
                 return
+            if quiet and self._list_key(streams) == self._list_key(self.streams):
+                return
             ui_queue.post(lambda s=streams: (self._fill_sources(s), self._restore_pending()))
         threading.Thread(target=worker, daemon=True).start()
+
+    @staticmethod
+    def _list_key(streams: List[Stream]) -> list:
+        return [(s.name, s.template, s.port, s.active, s.output_off, tuple(s.entities)) for s in streams]
+
+    def _read_outputs(self, streams: List[Stream]) -> None:
+        """Mark camera streams whose camera does not make that output (settings_json key false).
+        An interface on with its output off sends nothing, and the list said only "활성"."""
+        cache: Dict[str, Dict[str, Any]] = {}
+        for st in streams:
+            key = CAMERA_OUTPUT_KEY.get(stream_types.RENAMED.get(st.template, st.template))
+            if not key:
+                continue
+            off = []
+            for cam in st.entities:
+                if cam not in cache:
+                    try:
+                        cfg = self._call("GetEntitySettings", entity_id=cam).get("sensor_config") or {}
+                        cache[cam] = json.loads(cfg.get("settings_json") or "{}")
+                    except Exception:
+                        cache[cam] = {}
+                if cache[cam].get(key, True) is False:
+                    off.append(cam)
+            st.output_off = ", ".join(off)
 
     def _fill_sources(self, streams: List[Stream]) -> None:
         self.streams = streams
@@ -592,13 +626,22 @@ class ViewArea:
             dpg.add_text(str(st.port), parent=row)
             # State as the simulator reports it, and a separate button to change it (EDIT mode only)
             with dpg.group(horizontal=True, parent=row):
-                dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT)
                 edit = getattr(self, "_edit_mode", False)
-                b = dpg.add_button(label="끄기" if st.active else "켜기", small=True, enabled=edit,
-                                   callback=lambda s, a, u: self._set_active(u, not u.active), user_data=st)
-                if not edit:
-                    with dpg.tooltip(b):
-                        dpg.add_text("편집 모드에서만 바꿀 수 있습니다 (상단 [편집])")
+                if st.active and st.output_off:
+                    # Interface on, camera output off: nothing is sent. The output is a sensor setting,
+                    # which the simulator changes in any mode
+                    t = dpg.add_text("◐ 출력 꺼짐", color=C_WARN)
+                    with dpg.tooltip(t):
+                        dpg.add_text(f"인터페이스는 활성이지만 {st.output_off} 카메라 출력이 꺼져 있어 보내는 데이터가 없습니다")
+                    dpg.add_button(label="출력 켜기", small=True,
+                                   callback=lambda s, a, u: self._turn_output_on(u), user_data=st)
+                else:
+                    dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT)
+                    b = dpg.add_button(label="끄기" if st.active else "켜기", small=True, enabled=edit,
+                                       callback=lambda s, a, u: self._set_active(u, not u.active), user_data=st)
+                    if not edit:
+                        with dpg.tooltip(b):
+                            dpg.add_text("편집 모드에서만 바꿀 수 있습니다 (상단 [편집])")
             if st.port in open_ports:
                 dpg.add_text("표시 중", color=C_ACCENT, parent=row)
             elif st.supported:
@@ -648,6 +691,20 @@ class ViewArea:
                 ui_queue.post(lambda c=cam: log_store.info("보기", f"{c} 출력 켬: {key}"))
             except Exception as exc:
                 ui_queue.post(lambda c=cam, e=exc: log_store.warn("보기", f"{c} 출력 {key} 켜기 실패: {e}"))
+
+    def _turn_output_on(self, stream: Stream) -> None:
+        """Switch the stream's camera output on; a sensor setting, so it works outside EDIT mode too."""
+        now = time.monotonic()
+        if self._toggling or now < getattr(self, "_toggle_quiet_until", 0.0):
+            return
+        self._toggling = True
+        dpg.set_value("va_src_note", f"{stream.output_off} 출력 켜는 중…")
+
+        def worker() -> None:
+            self._enable_camera_output(stream)
+            ui_queue.post(self.refresh_sources)
+            ui_queue.post(self._toggle_done)
+        threading.Thread(target=worker, daemon=True).start()
 
     def _toggle_done(self) -> None:
         self._toggling = False
@@ -1148,9 +1205,9 @@ class ViewArea:
                                  "다음에 시나리오를 열 때도 유지하려면 편집 모드에서 시나리오를 저장하세요")
         self._seen_mode = mode
         # Fill the sensor list on its own once connected
-        if not self.streams and self._is_connected() and now - getattr(self, "_last_auto_src", 0.0) > 5.0:
+        if self._is_connected() and not self._toggling and now - getattr(self, "_last_auto_src", 0.0) > 5.0:
             self._last_auto_src = now
-            self.refresh_sources()
+            self.refresh_sources(quiet=bool(self.streams))
         for view in self.views:
             if view is None:
                 continue
