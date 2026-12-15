@@ -81,6 +81,7 @@ class Stream:
     active: bool
     entities: List[str]
     output_off: str = ""  # cameras whose output for this stream is off ("Camera_1"), read with the list
+    output_key: str = ""  # camera settings_json key of this stream's output ("" = not a camera output)
 
     @property
     def tmpl_path(self) -> Optional[str]:
@@ -254,7 +255,8 @@ class ViewArea:
                         dpg.add_table_column(label="종류", init_width_or_weight=0.8)
                         dpg.add_table_column(label="네트워크 · 템플릿", init_width_or_weight=3.0)
                         dpg.add_table_column(label="포트", init_width_or_weight=0.8)
-                        dpg.add_table_column(label="상태", init_width_or_weight=1.0)
+                        dpg.add_table_column(label="인터페이스", init_width_or_weight=1.0)
+                        dpg.add_table_column(label="센서 출력", init_width_or_weight=1.1)
                         dpg.add_table_column(label="", init_width_or_weight=1.0)
                 dpg.add_text("소스를 추가하면 여기에 뷰가 생깁니다.", tag="va_empty", color=C_FAINT)
                 with dpg.group(tag="va_main"):
@@ -600,6 +602,7 @@ class ViewArea:
             key = CAMERA_OUTPUT_KEY.get(stream_types.RENAMED.get(st.template, st.template))
             if not key:
                 continue
+            st.output_key = key
             off = []
             for cam in st.entities:
                 if cam not in cache:
@@ -624,24 +627,29 @@ class ViewArea:
             owner = f" · {', '.join(st.entities)}" if st.entities else ""
             dpg.add_text(f"{st.name}{owner}  ({st.template})", parent=row)
             dpg.add_text(str(st.port), parent=row)
-            # State as the simulator reports it, and a separate button to change it (EDIT mode only)
+            # Two settings, both needed for data: the interface (network setting, EDIT mode only) and
+            # the sensor's output option (settings_json, any mode). Each column shows and switches one.
             with dpg.group(horizontal=True, parent=row):
                 edit = getattr(self, "_edit_mode", False)
-                if st.active and st.output_off:
-                    # Interface on, camera output off: nothing is sent. The output is a sensor setting,
-                    # which the simulator changes in any mode
-                    t = dpg.add_text("◐ 출력 꺼짐", color=C_WARN)
-                    with dpg.tooltip(t):
-                        dpg.add_text(f"인터페이스는 활성이지만 {st.output_off} 카메라 출력이 꺼져 있어 보내는 데이터가 없습니다")
-                    dpg.add_button(label="출력 켜기", small=True,
-                                   callback=lambda s, a, u: self._turn_output_on(u), user_data=st)
+                dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT)
+                b = dpg.add_button(label="끄기" if st.active else "켜기", small=True, enabled=edit,
+                                   callback=lambda s, a, u: self._set_active(u, not u.active), user_data=st)
+                with dpg.tooltip(b):
+                    dpg.add_text("인터페이스 설정 (Activate)" +
+                                 ("" if edit else "\n편집 모드에서만 바꿀 수 있습니다 (상단 [편집])"))
+            with dpg.group(horizontal=True, parent=row):
+                if not st.output_key:
+                    dpg.add_text("-", color=C_FAINT)
                 else:
-                    dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT)
-                    b = dpg.add_button(label="끄기" if st.active else "켜기", small=True, enabled=edit,
-                                       callback=lambda s, a, u: self._set_active(u, not u.active), user_data=st)
-                    if not edit:
-                        with dpg.tooltip(b):
-                            dpg.add_text("편집 모드에서만 바꿀 수 있습니다 (상단 [편집])")
+                    on = not st.output_off
+                    t = dpg.add_text("● 켜짐" if on else "○ 꺼짐", color=C_PASS if on else C_WARN)
+                    with dpg.tooltip(t):
+                        dpg.add_text(f"센서 속성 {st.output_key}" +
+                                     ("" if on else f"\n{st.output_off} 이 이 데이터를 만들지 않아 보낼 것이 없습니다"))
+                    b = dpg.add_button(label="끄기" if on else "켜기", small=True,
+                                       callback=lambda s, a, u: self._set_output(u, bool(u.output_off)), user_data=st)
+                    with dpg.tooltip(b):
+                        dpg.add_text("센서 속성이라 모드와 관계없이 바꿀 수 있습니다")
             if st.port in open_ports:
                 dpg.add_text("표시 중", color=C_ACCENT, parent=row)
             elif st.supported:
@@ -664,8 +672,6 @@ class ViewArea:
         def worker() -> None:
             try:
                 self._call("UpdateNetwork", name=stream.name, set_active=True, active=active)
-                if active:
-                    self._enable_camera_output(stream)
             except Exception as exc:
                 msg = ("편집 모드에서만 바꿀 수 있습니다" if "WRONG_MODE" in str(exc) else str(exc))
                 ui_queue.post(lambda m=msg: log_store.warn("보기", f"{stream.name} {word} 실패: {m}"))
@@ -676,32 +682,23 @@ class ViewArea:
             ui_queue.post(self._toggle_done)
         threading.Thread(target=worker, daemon=True).start()
 
-    def _enable_camera_output(self, stream: Stream) -> None:
-        """An interface on does nothing while its camera does not make that output: switch the camera's
-        output on too (off is left alone; another interface can use the same output)."""
-        key = CAMERA_OUTPUT_KEY.get(stream_types.RENAMED.get(stream.template, stream.template))
-        if not key:
-            return
-        for cam in stream.entities:
-            try:
-                cfg = self._call("GetEntitySettings", entity_id=cam).get("sensor_config") or {}
-                if json.loads(cfg.get("settings_json") or "{}").get(key, True):
-                    continue
-                self._call("SetEntitySettings", entity_id=cam, sensor_config={"settings_json": json.dumps({key: True})})
-                ui_queue.post(lambda c=cam: log_store.info("보기", f"{c} 출력 켬: {key}"))
-            except Exception as exc:
-                ui_queue.post(lambda c=cam, e=exc: log_store.warn("보기", f"{c} 출력 {key} 켜기 실패: {e}"))
-
-    def _turn_output_on(self, stream: Stream) -> None:
-        """Switch the stream's camera output on; a sensor setting, so it works outside EDIT mode too."""
+    def _set_output(self, stream: Stream, on: bool) -> None:
+        """Switch the stream's camera output (sensor settings_json key); works in any mode."""
         now = time.monotonic()
-        if self._toggling or now < getattr(self, "_toggle_quiet_until", 0.0):
+        if self._toggling or now < getattr(self, "_toggle_quiet_until", 0.0) or not stream.output_key:
             return
         self._toggling = True
-        dpg.set_value("va_src_note", f"{stream.output_off} 출력 켜는 중…")
+        word = "켬" if on else "끔"
+        dpg.set_value("va_src_note", f"{', '.join(stream.entities)} 출력 바꾸는 중…")
 
         def worker() -> None:
-            self._enable_camera_output(stream)
+            for cam in stream.entities:
+                try:
+                    self._call("SetEntitySettings", entity_id=cam,
+                               sensor_config={"settings_json": json.dumps({stream.output_key: on})})
+                    ui_queue.post(lambda c=cam: log_store.info("보기", f"{c} 출력 {word}: {stream.output_key}"))
+                except Exception as exc:
+                    ui_queue.post(lambda c=cam, e=exc: log_store.warn("보기", f"{c} 출력 {stream.output_key} 실패: {e}"))
             ui_queue.post(self.refresh_sources)
             ui_queue.post(self._toggle_done)
         threading.Thread(target=worker, daemon=True).start()
@@ -1267,10 +1264,11 @@ class ViewArea:
             return ("interface is off",
                     "Turn it on in the stream list" if edit else "Press EDIT (top bar), then turn it on",
                     "인터페이스 꺼짐 — " + ("목록에서 [켜기]" if edit else "상단 [편집] 후 [켜기]"))
-        if view.output_off:
-            return (f"{view.output_off} output off",
-                    "Turn the interface off and on again" if edit else "Press EDIT (top bar), then turn the interface on",
-                    f"{view.output_off} 출력 꺼짐 — 상단 [편집] 후 인터페이스 [켜기]")
+        off = cur.output_off or view.output_off  # the list's reading, or the view's own check
+        if off:
+            return (f"{off} sensor output off",
+                    "Turn it on in the stream list (sensor output)",
+                    f"{off} 센서 출력 꺼짐 — 목록의 센서 출력 [켜기]")
         mode, state = self._get_mode(), self._get_state()
         if mode and mode != "SCENARIO_MODE_PLAY":
             return ("scenario is in EDIT mode", "Press Play", "편집 모드 — ▶ 플레이 (재생 모드로 자동 전환)")
