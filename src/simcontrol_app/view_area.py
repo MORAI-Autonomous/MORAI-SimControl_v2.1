@@ -163,7 +163,9 @@ class View:
     output_off: str = ""  # "Camera_1 RGB" when the camera's output for this stream is off
     output_checked: float = 0.0
     opened: float = field(default_factory=time.monotonic)
-    no_signal: str = ""  # sub-line of the NO SIGNAL picture now shown in place of the frame ("" = frames)
+    no_signal: str = ""  # reason line of the NO SIGNAL picture now shown in place of the frame ("" = frames)
+    no_signal_step: str = ""  # what to do about it, the card's last line
+    reason_ko: str = ""  # the same reason for the Korean UI (rate text, inspector)
 
     def tag(self, suffix: str) -> str:
         return f"view{self.index}_{suffix}"
@@ -202,9 +204,11 @@ CAMERA_OUTPUT_KEY = {
 
 class ViewArea:
     def __init__(self, call: Callable[..., Dict[str, Any]], is_connected: Callable[[], bool],
-                 get_mode: Callable[[], str] = lambda: "") -> None:
+                 get_mode: Callable[[], str] = lambda: "", get_state: Callable[[], str] = lambda: "") -> None:
         self._call = call
         self._get_mode = get_mode   # scenario mode from the app's status poll
+        self._get_state = get_state  # scenario play state from the same poll
+        self._changed_in_edit = False  # an interface was switched in EDIT: remind to save on leaving it
         self._toggling = False
         self._is_connected = is_connected
         self.streams: List[Stream] = []
@@ -623,6 +627,7 @@ class ViewArea:
                 msg = ("편집 모드에서만 바꿀 수 있습니다" if "WRONG_MODE" in str(exc) else str(exc))
                 ui_queue.post(lambda m=msg: log_store.warn("보기", f"{stream.name} {word} 실패: {m}"))
             else:
+                self._changed_in_edit = True
                 ui_queue.post(lambda: log_store.info("보기", f"{stream.name} → {word}"))
             ui_queue.post(self.refresh_sources)   # the list shows the simulator's state either way
             ui_queue.post(self._toggle_done)
@@ -1006,9 +1011,13 @@ class ViewArea:
         cv2.putText(img, title, ((cw - tw) // 2, (ch + th) // 2 - 8), cv2.FONT_HERSHEY_SIMPLEX, big, (90, 190, 235), 2,
                     cv2.LINE_AA)
         small = big * 0.45
-        (sw, sh), _ = cv2.getTextSize(view.no_signal, cv2.FONT_HERSHEY_SIMPLEX, small, 1)
-        cv2.putText(img, view.no_signal, ((cw - sw) // 2, (ch + th) // 2 + sh + 10), cv2.FONT_HERSHEY_SIMPLEX, small,
-                    (150, 150, 160), 1, cv2.LINE_AA)
+        y = (ch + th) // 2 + 10
+        for line, colour in ((view.no_signal, (150, 150, 160)), (view.no_signal_step, (120, 220, 255))):
+            if not line:
+                continue
+            (sw, sh), _ = cv2.getTextSize(line, cv2.FONT_HERSHEY_SIMPLEX, small, 1)
+            y += sh + 8
+            cv2.putText(img, line, ((cw - sw) // 2, y), cv2.FONT_HERSHEY_SIMPLEX, small, colour, 1, cv2.LINE_AA)
         data = (cv2.cvtColor(img, cv2.COLOR_BGR2RGBA).astype(np.float32) / 255.0).ravel()
         ui_queue.post(lambda v=view, d=data, size=(cw, ch): self._show_frame(v, d, size))
 
@@ -1132,6 +1141,11 @@ class ViewArea:
         mode = self._get_mode()
         if mode != getattr(self, "_seen_mode", mode) and self.streams:
             self.refresh_sources()
+        if getattr(self, "_seen_mode", mode) == "SCENARIO_MODE_EDIT" and mode != "SCENARIO_MODE_EDIT" \
+                and self._changed_in_edit:
+            self._changed_in_edit = False
+            log_store.info("보기", "인터페이스 켜기/끄기는 지금 바로 적용됩니다. "
+                                 "다음에 시나리오를 열 때도 유지하려면 편집 모드에서 시나리오를 저장하세요")
         self._seen_mode = mode
         # Fill the sensor list on its own once connected
         if not self.streams and self._is_connected() and now - getattr(self, "_last_auto_src", 0.0) > 5.0:
@@ -1157,16 +1171,17 @@ class ViewArea:
                 self._check_output(view, now)
             elif view.output_off:
                 view.output_off = ""
+            reason, step, view.reason_ko = self._no_signal_reason(view) if quiet else ("", "", "")
             lost = quiet and view.stream.is_image and not view.frozen
-            sub = (f"{view.output_off} output off" if view.output_off else "no data received") if lost else ""
-            if sub != view.no_signal:
-                view.no_signal = sub
+            sub = reason if lost else ""
+            if sub != view.no_signal or (lost and step != view.no_signal_step):
+                view.no_signal, view.no_signal_step = sub, (step if lost else "")
                 if sub:
                     self._post_no_signal(view)
                 elif view.last_frame is not None:
                     self._post_frame(view, view.last_frame)
             if quiet:
-                dpg.set_value(view.tag("rate"), "신호 없음")
+                dpg.set_value(view.tag("rate"), f"신호 없음 · {view.reason_ko}" if view.reason_ko else "신호 없음")
                 dpg.configure_item(view.tag("dot"), color=C_WARN)
             elif undecoded:
                 dpg.set_value(view.tag("rate"), "키프레임 대기")
@@ -1182,6 +1197,31 @@ class ViewArea:
                 self._update_chart(view, stats)
             if view.index == self.selected:
                 self._fill_inspector(view, stats)
+
+    def _no_signal_reason(self, view: View) -> tuple:
+        """Why a quiet view gets nothing, first cause first, and the next step: (card reason, card step, Korean).
+
+        Steps follow the order the user has to take them: interface on and camera output on (EDIT mode),
+        then PLAY mode, then play. The card is ASCII only (cv2), the Korean text goes to the view's state.
+        """
+        cur = next((s for s in self.streams if s.name == view.stream.name), view.stream)
+        edit = self._get_mode() == "SCENARIO_MODE_EDIT"
+        if not cur.active:
+            return ("interface is off",
+                    "Turn it on in the stream list" if edit else "Switch to EDIT mode, then turn it on",
+                    "인터페이스 꺼짐 — " + ("목록에서 [켜기]" if edit else "편집 모드에서 [켜기]"))
+        if view.output_off:
+            return (f"{view.output_off} output off",
+                    "Turn the interface off and on again" if edit else "Switch to EDIT mode, then turn the interface on",
+                    f"{view.output_off} 출력 꺼짐 — 편집 모드에서 인터페이스 [켜기]")
+        mode, state = self._get_mode(), self._get_state()
+        if mode and mode != "SCENARIO_MODE_PLAY":
+            return ("scenario is in EDIT mode", "Switch to PLAY mode and press Play", "편집 모드 — 재생 모드로 전환 후 ▶")
+        if state and state != "SCENARIO_STATE_PLAYING":
+            paused = state == "SCENARIO_STATE_PAUSED"
+            return (f"scenario is {'paused' if paused else 'stopped'}", "Press Play",
+                    ("일시정지" if paused else "정지") + " — ▶ 플레이")
+        return ("no data received", "", "")
 
     def _check_output(self, view: View, now: float) -> None:
         """A quiet camera view asks the camera whether its output for this stream is on (GetEntitySettings).
@@ -1224,7 +1264,7 @@ class ViewArea:
         if st.is_image:
             labels = INFO_ROWS
             source = " (시뮬)" if stream_types.from_simulator(st.template) else " (로컬)"
-            note = f"{view.output_off} 출력 꺼짐" if view.output_off else (view.extra or "-")
+            note = view.reason_ko or (view.extra or "-")
             info = [stream_types.LABELS.get(st.stype, st.template) + source, view.src_size, rate, target, f"UDP {st.port}",
                     f"{view.frames:,}", f"{age:.2f} s 전" if age is not None else "-", note]
         else:
