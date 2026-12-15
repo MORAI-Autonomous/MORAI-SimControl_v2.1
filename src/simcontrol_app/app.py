@@ -35,6 +35,7 @@ from simcontrol_app import stepper as stepper_mod
 from simcontrol_app.widgets import add_switch
 
 TITLE = "MORAI SimControl"
+_ASSET_DIR = Path(__file__).resolve().parents[2] / "assets"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 20000
 POLL_SEC = 1.0
@@ -971,7 +972,8 @@ class SimControlApp:
         self.build()
         win = user_state.get("window", {}) or {}
         dpg.create_viewport(title=TITLE, width=int(win.get("w", 1440)), height=int(win.get("h", 900)),
-                            min_width=960, min_height=640)
+                            min_width=960, min_height=640,
+                            small_icon=_app_icon_path(), large_icon=_app_icon_path())
         dpg.set_viewport_resize_callback(lambda: self._apply_layout())
         dpg.setup_dearpygui()
         dpg.show_viewport()
@@ -1021,6 +1023,19 @@ class SimControlApp:
         self.stepper.shutdown()
         self.link.close()
         dpg.destroy_context()
+
+
+def _app_icon_path() -> str:
+    """Window/taskbar icon: the console logo, converted to ICO when missing or older than the PNG."""
+    src = _ASSET_DIR / "Logo_SIM_V2_1_Console_80X80.PNG"
+    ico = _ASSET_DIR / "logo_console.ico"
+    if src.exists() and (not ico.exists() or ico.stat().st_mtime < src.stat().st_mtime):
+        try:
+            from PIL import Image
+            Image.open(src).save(ico, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64)])
+        except Exception:
+            pass
+    return str(ico) if ico.exists() else ""
 
 
 def main() -> None:
