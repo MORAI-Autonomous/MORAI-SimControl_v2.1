@@ -23,6 +23,7 @@ from receivers.camera_rtp_receiver import CameraRtpReceiver
 from receivers.camera_receiver import CameraReceiver
 from receivers.camera_sensor_receiver import CameraSensorReceiver, draw_bbox_overlays
 from simcontrol_app import log_store
+from simcontrol_app import diag
 from simcontrol_app.message_receiver import MessageReceiver
 from simcontrol_app import camera_views, sensor_views, stream_types
 from utils import camera3d
@@ -884,6 +885,7 @@ class ViewArea:
             log_store.error("보기", f"{stream.name} 수신 시작 실패 (포트 {stream.port}): {exc}")
             return
         self.views[slot] = view
+        diag.write(f"view open slot{slot} {stream.name} ({stream.template}) port {stream.port}")
         self._order = [i for i in self._ordered_slots() if i != slot] + [slot]  # a new view goes last
         dpg.set_value(f"view{slot}_dragname", stream.name)
         vts, cts = view_types(stream), chart_types(stream)
@@ -1032,6 +1034,7 @@ class ViewArea:
         if slot is None or self.views[slot] is None:
             return
         view = self.views[slot]
+        diag.write(f"view close slot{slot} {view.stream.name}")
         try:
             view.receiver.stop()
         except Exception:
@@ -1256,6 +1259,7 @@ class ViewArea:
         dpg.add_dynamic_texture(size[0], size[1], [0.0] * (size[0] * size[1] * 4), tag=tag, parent="va_texreg")
         dpg.configure_item(f"view{slot}_img", texture_tag=tag)
         old, self.tex_tag[slot], self.tex_size[slot] = self.tex_tag[slot], tag, size
+        diag.write(f"texture slot{slot} {size[0]}x{size[1]} (delete {old})")
         dpg.delete_item(old)
         view = self.views[slot]
         if view is not None and view.no_signal:

@@ -23,6 +23,7 @@ import dearpygui.dearpygui as dpg
 from transport import proto_client
 from utils import ui_queue
 from simcontrol_app import log_store
+from simcontrol_app import diag
 from simcontrol_app import user_state
 from simcontrol_app.view_area import ViewArea
 from simcontrol_app.send_area import SendArea
@@ -817,6 +818,39 @@ class SimControlApp:
         _run_async(run, lambda _r: log_store.info("재생", action.replace("SCENARIO_ACTION_", "")),
                    lambda e: log_store.error("재생", f"{action} 실패: {e}"))
 
+    @staticmethod
+    def _item_name(item: Any) -> str:
+        try:
+            return (dpg.get_item_alias(item) or str(item)) if isinstance(item, int) else str(item)
+        except Exception:
+            return str(item)
+
+    def _run_callbacks(self, jobs: Any) -> None:
+        """dpg.run_callbacks with a trace line per callback (sender, time taken)."""
+        if not jobs:
+            return
+        import inspect
+        for job in jobs:
+            if job[0] is None:
+                continue
+            t0 = time.perf_counter()
+            n = len(inspect.signature(job[0]).parameters)
+            job[0](*[job[i + 1] for i in range(n)])
+            diag.write(f"callback {self._item_name(job[1])} {(time.perf_counter() - t0) * 1000:.0f}ms")
+
+    def _trace_mouse(self) -> None:
+        """A trace line per left press: where, and which window DearPyGui calls active. Presses with no
+        callback after them, in a freeze, show up as presses without callback lines."""
+        down = dpg.is_mouse_button_down(dpg.mvMouseButton_Left)
+        if down and not getattr(self, "_trace_down", False):
+            x, y = dpg.get_mouse_pos(local=False)
+            try:
+                win = self._item_name(dpg.get_active_window())
+            except Exception:
+                win = "?"
+            diag.write(f"press ({x:.0f},{y:.0f}) active={win} frame={dpg.get_frame_count()}")
+        self._trace_down = down
+
     def _set_mode(self, mode: str) -> None:
         if self.status.get("mode") == mode:
             return
@@ -1015,24 +1049,34 @@ class SimControlApp:
         log_store.info("앱", "SimControl 시작")
         last_error = ""
         _start_watchdog(self)
+        diag.start()
+        steps = diag.StepTimer()
         while dpg.is_dearpygui_running():
             self._heartbeat = time.monotonic()
+            steps.begin()
             # An exception here used to end the loop and leave a frozen window; report it and keep going.
             try:
-                dpg.run_callbacks(dpg.get_callback_queue())
+                self._trace_mouse()
+                self._run_callbacks(dpg.get_callback_queue())
+                steps.mark("callbacks")
                 ui_queue.drain()
+                steps.mark("queue")
                 self._pump_log()
+                steps.mark("log")
                 self.view_area.tick()
+                steps.mark("view")
                 self.send_area.tick(self.area == "send")
                 self.examples_area.tick(self.area == "examples")
                 self.replay_area.tick(self.area == "replay")
                 self.automation_area.tick(self.area == "automation")
                 self.recorder.tick()
                 self._tick_rec_button()
+                steps.mark("areas")
                 if time.monotonic() - self._last_capture > 1.0 and not getattr(self, "_reset_done", False):
                     self._last_capture = time.monotonic()
                     self._capture_state()
                     user_state.tick()
+                steps.mark("state")
             except Exception:
                 text = traceback.format_exc()
                 if text != last_error:
@@ -1041,6 +1085,8 @@ class SimControlApp:
                     log_store.error("앱", text.strip().splitlines()[-1])
                     _write_error_log(text)
             dpg.render_dearpygui_frame()
+            steps.mark("render")
+            steps.report()
         if not getattr(self, "_reset_done", False):
             self._capture_state()
             user_state.save()

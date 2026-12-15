@@ -18,6 +18,8 @@ from typing import Any, Callable, List, Optional
 import cv2
 import numpy as np
 
+from simcontrol_app import diag
+
 from panels.monitor_receiver import UDPThread
 from receivers.lidar_receiver import LidarReceiver
 from receivers.radar_sensor_data import build_detection_view, build_object_view
@@ -212,7 +214,11 @@ class LidarStream:
                     # Distance from the sensor: on flat ground height colours everything the same
                     colors = turbo(dist[inside], 0.0, self.range_m)
             w, h = self.size
+            t0 = time.perf_counter()
             bgr = render_3d(w, h, self.camera, self.range_m, xyz, colors, dot=2 if h > 400 else 1)
+            took = time.perf_counter() - t0
+            if took > 0.2:  # freeze diagnostics (logs/simcontrol_trace.log)
+                diag.write(f"lidar render {took * 1000:.0f}ms · {0 if xyz is None else len(xyz)} points · {w}x{h}")
             shown = 0 if xyz is None else len(xyz)
             annotate_3d(bgr, self.camera, self.range_m, f"{ASCII_NAMES.get(self.view, self.view)}  |  {shown:,} points  |  range {self.range_m:g} m"
                         f"  |  color: {ASCII_NAMES.get(self.color, self.color)}")
