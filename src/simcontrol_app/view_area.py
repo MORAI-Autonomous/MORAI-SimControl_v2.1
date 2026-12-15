@@ -255,8 +255,10 @@ class ViewArea:
                         dpg.add_table_column(label="종류", init_width_or_weight=0.8)
                         dpg.add_table_column(label="네트워크 · 템플릿", init_width_or_weight=3.0)
                         dpg.add_table_column(label="포트", init_width_or_weight=0.8)
-                        dpg.add_table_column(label="인터페이스", init_width_or_weight=1.0)
-                        dpg.add_table_column(label="센서 출력", init_width_or_weight=1.1)
+                        dpg.add_table_column(label="인터페이스 상태", init_width_or_weight=0.9)
+                        dpg.add_table_column(label="인터페이스 On/Off", init_width_or_weight=0.9)
+                        dpg.add_table_column(label="센서 출력 상태", init_width_or_weight=0.9)
+                        dpg.add_table_column(label="센서 출력 On/Off", init_width_or_weight=0.9)
                         dpg.add_table_column(label="", init_width_or_weight=1.0)
                 dpg.add_text("소스를 추가하면 여기에 뷰가 생깁니다.", tag="va_empty", color=C_FAINT)
                 with dpg.group(tag="va_main"):
@@ -629,23 +631,24 @@ class ViewArea:
             dpg.add_text(str(st.port), parent=row)
             # Two settings, both needed for data: the interface (network setting, EDIT mode only) and
             # the sensor's output option (settings_json, any mode). Each column shows and switches one.
+            edit = getattr(self, "_edit_mode", False)
+            dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT, parent=row)
             with dpg.group(horizontal=True, parent=row):
-                edit = getattr(self, "_edit_mode", False)
-                dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT)
                 b = dpg.add_button(label="끄기" if st.active else "켜기", small=True, enabled=edit,
                                    callback=lambda s, a, u: self._set_active(u, not u.active), user_data=st)
                 with dpg.tooltip(b):
                     dpg.add_text("인터페이스 설정 (Activate)" +
                                  ("" if edit else "\n편집 모드에서만 바꿀 수 있습니다 (상단 [편집])"))
-            with dpg.group(horizontal=True, parent=row):
-                if not st.output_key:
-                    dpg.add_text("-", color=C_FAINT)
-                else:
-                    on = not st.output_off
-                    t = dpg.add_text("● 켜짐" if on else "○ 꺼짐", color=C_PASS if on else C_WARN)
-                    with dpg.tooltip(t):
-                        dpg.add_text(f"센서 속성 {st.output_key}" +
-                                     ("" if on else f"\n{st.output_off} 이 이 데이터를 만들지 않아 보낼 것이 없습니다"))
+            if not st.output_key:
+                dpg.add_text("-", color=C_FAINT, parent=row)
+                dpg.add_text("", parent=row)
+            else:
+                on = not st.output_off
+                t = dpg.add_text("● 켜짐" if on else "○ 꺼짐", color=C_PASS if on else C_WARN, parent=row)
+                with dpg.tooltip(t):
+                    dpg.add_text(f"센서 속성 {st.output_key}" +
+                                 ("" if on else f"\n{st.output_off} 이 이 데이터를 만들지 않아 보낼 것이 없습니다"))
+                with dpg.group(horizontal=True, parent=row):
                     b = dpg.add_button(label="끄기" if on else "켜기", small=True,
                                        callback=lambda s, a, u: self._set_output(u, bool(u.output_off)), user_data=st)
                     with dpg.tooltip(b):
