@@ -368,6 +368,13 @@ class SimControlApp:
                 dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 10, 6)
                 dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 8, 8)
                 dpg.add_theme_style(dpg.mvStyleVar_CellPadding, 10, 4)
+            # Disabled buttons look disabled: dim, no hover or press colour (DearPyGui keeps the
+            # enabled look otherwise, so a refused click felt like a click that did nothing)
+            with dpg.theme_component(dpg.mvButton, enabled_state=False):
+                dpg.add_theme_color(dpg.mvThemeCol_Button, (40, 39, 47))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (40, 39, 47))
+                dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (40, 39, 47))
+                dpg.add_theme_color(dpg.mvThemeCol_Text, (95, 96, 106))
         dpg.bind_theme(theme)
         with dpg.theme(tag="th_primary"):
             with dpg.theme_component(dpg.mvButton):
