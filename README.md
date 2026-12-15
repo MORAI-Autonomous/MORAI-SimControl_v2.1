@@ -1,21 +1,22 @@
-# MORAI Interface Console
+# MORAI SimControl
 
 ![Python](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue)](LICENSE)
 
-MORAI Interface Console is a Python GUI application for exercising, monitoring,
-and validating MORAI Simulator interfaces. It is intended for both MORAI
-developers and customers who need direct access to TCP/UDP commands, sensor
-streams, object controls, and autonomous-driving examples.
+MORAI SimControl is a Python GUI application for controlling and checking a
+running MORAI Simulator: open a scenario, switch between editing and playing,
+turn interfaces and sensor outputs on and off, watch the sensor streams, send
+control messages, replay recordings and run driving examples. It is intended for
+both MORAI developers and customers.
 
 The repository also includes:
 
-- **MORAI Simulation Control**, a lightweight application focused on simulator
-  launch, Suite loading, simulation-time configuration, and scenario control.
-- **An Automation API client** (`ProtoClient`) that calls the simulator's
-  Automation API by name, without generated code, and the tests in `automation/`
-  that check each API against a running simulator.
+- **An Automation API client** that calls the simulator's Automation API by name,
+  without generated code, and the tests in `automation/` that check each API
+  against a running simulator.
+- **Two legacy GUIs** (Interface Console, Simulation Control), kept until
+  SimControl covers what they do.
 
 ## Applications
 
@@ -40,10 +41,6 @@ pip install -r requirements.txt
 
 `protobuf` is needed by the Automation API client only; the message definitions
 come from the simulator.
-
-Signing in from Simulation Control (headless launch) needs the login server's address:
-set `api_base_url` in `config/simulation_control.json` or the `MORAI_API_BASE_URL`
-environment variable. It is not built in.
 
 ## Automation API
 
@@ -80,18 +77,23 @@ names, `bytes` fields (images) as base64.
 
 | Group | Opcodes | APIs |
 |---|---|---|
-| Simulator | `0x0101xxxx` | `GetApiInfo`, `GetApiSchema`, `GetSimulatorSummary`, `OpenMap`, precision/flow regions |
+| Simulator | `0x0101xxxx` | `GetApiInfo`, `GetApiSchema`, `GetSimulatorSummary`, `OpenMap`, `GetFidelityConfig`, `SetFidelityConfig`, `GetFidelityState`, `GetOverlapStats` |
 | Time | `0x0102xxxx` | `GetTimeMode`, `SetTimeMode`, `StepSimulation` |
-| Entities | `0x0104xxxx` | `CreateEntity`, `SetEntityTransform`, `ListEntities`, `GetEntityState`, `DeleteEntity`, `ClearEntities`, `GetEntitySettings`, `SetEntitySettings`, `ManualControl` |
-| Suites and scenarios | `0x0105xxxx` | `GetScenarioStatus`, `OpenSuite`, `SelectScenario`, `SetScenarioMode`, `ControlScenario`, `SaveSuite` |
+| Entities | `0x0104xxxx` | `CreateEntity`, `SetEntityTransform`, `ListEntities`, `GetEntityState`, `DeleteEntity`, `ClearEntities`, `GetEntitySettings`, `SetEntitySettings`, `ManualControl`, `SetGear`, `SetRoute` |
+| Suites and scenarios | `0x0105xxxx` | `GetScenarioStatus`, `OpenSuite`, `SelectScenario`, `SetScenarioMode`, `ControlScenario`, `SaveSuite`, `Rename` |
 | Catalogs | `0x0107xxxx` | `GetMapCatalog`, `GetObjectCatalog` |
 | Observation | `0x0108xxxx` | `GetViewpoint`, `ScreenToWorld`, `SetViewpoint`, `CaptureMainView`, `GetCameraImage` |
-| Map | `0x0109xxxx` | `GetRoadsNearby`, `GetLinkConnections` |
+| Map | `0x0109xxxx` | `GetRoadsNearby`, `GetLinkConnections`, `FindPlacement` |
+| Networks | `0x010Axxxx` | `GetNetworkTemplates`, `ListNetworks`, `CreateNetwork`, `UpdateNetwork`, `RemoveNetwork` |
+| Data Gen | `0x010Bxxxx` | `LoadDataGenConfig`, `SaveDataGenConfig`, `AddDataGenItem`, `SelectDataGenItem`, `StartDataGen`, `StopDataGen`, `GetDataGenStatus`, `StartDataGenBatch`, `CancelDataGenBatch`, `GetDataGenBatchStatus` |
+| Continuous | `0x010Cxxxx` | `LoadContinuousScenarios`, `GetContinuousEgoProfiles`, `SetContinuousEgo`, `RemoveContinuousEgos`, `StartContinuousSession`, `StopContinuousSession`, `GetContinuousSessionState`, `CompleteContinuousHandles`, `ReleaseContinuousHandles` |
+| Environment | `0x010Dxxxx` | `GetWeatherPresets`, `SetEnvironment` |
+| Traffic signals | `0x010Exxxx` | `GetTrafficSignals`, `FixTrafficLight`, `ReleaseTrafficLight`, `SetIntersectionPhase` |
 
 `GetApiInfo` lists what the running simulator build supports; do not hard-code the
 list above.
 
-The specification lives in the simulator repository (interfaceplugins). These
+The specification lives in the simulator's network plugin repository (morai-network-plugin). These
 links are for MORAI developers; customers can ask their MORAI contact for the
 specification.
 
@@ -187,6 +189,32 @@ under the folder the simulator was started from.
 | `gen/gen_tcp_docs.py` | [`docs/tcp-api.md`](docs/tcp-api.md) for the legacy TCP API (`--check` in CI) |
 | `gen/export_sensor_defaults.py` | Every sensor model's default settings, for the simulator repository |
 
+## SimControl Features
+
+The start screen shows the simulator status and opens a suite and scenario. The workspace has a
+status / playback bar (editing and playing modes, play, pause, stop, record, simulation settings),
+work areas on the left and a log drawer at the bottom.
+
+- `보기` (View): every sensor stream of the scenario in one list, with the interface on/off (editing
+  mode) and the sensor output on/off as separate columns; camera, LiDAR, radar and Vehicle Info views
+  side by side, resizable and reordered by dragging the title. A view without data says why
+  (interface off, output off, editing mode, stopped) and what to do.
+- `보내기` (Send): control a vehicle through the simulator's UDP receive networks with a form built
+  from the `.tmpl` template, once, at a fixed rate or from the keyboard; object placement with
+  `FindPlacement` and `CreateEntity`.
+- `재현` (Replay): play recorded CSV files: pedals and steering over time (`ManualControl`, or one
+  row per step in client stepping) or poses for several vehicles (`SetEntityTransform`).
+- `예제` (Examples): Path Follow (Pure Pursuit along the lane or a CSV path, slows for curves and
+  keeps a gap to the vehicle ahead) and Chaser (one vehicle drives at another).
+- `Automation API`: call any API by name with a JSON request built from the simulator's schema, and
+  copy the call as Python; run the `automation/` tests.
+- Recording (top bar `●`): pose and speed of chosen entities to `recordings/`, in the format the
+  replay area plays.
+- With the FIXED time mode and client stepping, SimControl steps the simulation itself while a
+  function that needs it runs.
+- Diagnostics: `logs/simcontrol_trace.log` (slow loop steps and callbacks) and
+  `logs/simcontrol_crash.log` (native crash stacks).
+
 ## Interface Console Features (legacy)
 
 - `UDP Monitor`: Receive and inspect UDP payloads from `.tmpl` files.
@@ -202,7 +230,9 @@ under the folder the simulator was started from.
 
 ## Simulation Control Features (legacy)
 
-- Account login and remembered authentication
+- Account login and remembered authentication (needs the login server's address:
+  `api_base_url` in `config/simulation_control.json` or the `MORAI_API_BASE_URL`
+  environment variable; it is not built in)
 - Rendering and Headless simulator launch
 - TCP connection and simulator status
 - Suite loading
