@@ -26,6 +26,7 @@ from utils.template_paths import iter_template_paths, resolve_template_path
 RGB = "rgb"            # JPEG (camera_attributes.compressed)
 RGB_RAW = "rgb_raw"    # uncompressed BGRA8 (camera_attributes.rgb)
 H264 = "h264"
+RTP_VIDEO = "rtp_video"  # CameraRtpVideo: H.264 / H.265 over RTP, no template file
 RGB_BBOX = "rgb_bbox"
 DEPTH = "depth"
 SEMANTIC = "semantic"
@@ -38,11 +39,18 @@ RADAR_DETECTIONS = "radar_detections"
 MESSAGE = "message"     # any other template: shown as a field table
 UNKNOWN = "unknown"     # no template file here
 
-CAMERA = (RGB, RGB_RAW, H264, RGB_BBOX, DEPTH, SEMANTIC, INSTANCE, BBOX_2D, BBOX_3D)
-LABELS = {RGB: "카메라 RGB (JPEG)", RGB_RAW: "카메라 RGB Raw", H264: "카메라 H.264", RGB_BBOX: "카메라 RGB+BBox", DEPTH: "카메라 Depth",
+CAMERA = (RGB, RGB_RAW, H264, RTP_VIDEO, RGB_BBOX, DEPTH, SEMANTIC, INSTANCE, BBOX_2D, BBOX_3D)
+LABELS = {RGB: "카메라 Compressed", RGB_RAW: "카메라 RGB Raw", H264: "카메라 H.264", RTP_VIDEO: "카메라 RTP 영상", RGB_BBOX: "카메라 RGB+BBox", DEPTH: "카메라 Depth",
           SEMANTIC: "카메라 Semantic", INSTANCE: "카메라 Instance", BBOX_2D: "카메라 BBox 2D",
           BBOX_3D: "카메라 BBox 3D", LIDAR: "LiDAR", RADAR_OBJECTS: "레이더 객체", RADAR_DETECTIONS: "레이더 검출",
           MESSAGE: "메시지", UNKNOWN: "템플릿 없음"}
+
+# The camera settings_json key that turns on the output a stream type reads; a camera with it off sends
+# nothing for that field (GetEntitySettings tells which)
+OUTPUT_KEYS = {RGB: "imageType_Compressed", RGB_RAW: "imageType_Rgb", H264: "imageType_H264",
+               DEPTH: "imageType_Depth", SEMANTIC: "imageType_Semantic", INSTANCE: "imageType_Instance"}
+OUTPUT_NAMES = {RGB: "Compressed", RGB_RAW: "RGB", H264: "H.264", DEPTH: "Depth", SEMANTIC: "Semantic",
+                INSTANCE: "Instance"}
 
 _lock = threading.Lock()
 _by_name: Optional[Dict[str, str]] = None
@@ -185,8 +193,17 @@ def classify(path: Optional[str]) -> str:
     return kind
 
 
+# Interfaces the simulator builds without a .tmpl (the template name alone says what they send)
+BUILT_IN = {"camerartpvideo": RTP_VIDEO}
+
+
+def type_of(template_name: str) -> str:
+    """Stream type of a template name: a built-in interface, else from its template's fields."""
+    return BUILT_IN.get(template_name.lower()) or classify(find_template(template_name))
+
+
 def kind_of(template_name: str) -> str:
-    return classify(find_template(template_name))
+    return type_of(template_name)
 
 
 def group(kind: str) -> str:

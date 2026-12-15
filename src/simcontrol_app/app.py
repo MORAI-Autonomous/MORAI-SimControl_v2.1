@@ -9,11 +9,13 @@ All simulator calls run on worker threads; results come back through utils.ui_qu
 
 import os
 import socket
+import subprocess
 import sys
 import traceback
 from pathlib import Path
 import threading
 import time
+from collections import deque
 from typing import Any, Callable, Dict, Optional
 
 import dearpygui.dearpygui as dpg
@@ -21,9 +23,11 @@ import dearpygui.dearpygui as dpg
 from transport import proto_client
 from utils import ui_queue
 from simcontrol_app import log_store
+from simcontrol_app import user_state
 from simcontrol_app.view_area import ViewArea
 from simcontrol_app.send_area import SendArea
 from simcontrol_app.examples_area import ExamplesArea
+from simcontrol_app.automation_area import AutomationArea
 from simcontrol_app.replay_area import ReplayArea
 from simcontrol_app.sim_settings import SimSettingsWindow
 from simcontrol_app.recorder import Recorder
@@ -34,6 +38,7 @@ TITLE = "MORAI SimControl"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 20000
 POLL_SEC = 1.0
+FPS_SAMPLES = 5  # top-bar FPS is the mean of this many polls
 LOG_ROWS_MAX = 500
 BODY_PX = 18
 TITLE_PX = 32
@@ -59,6 +64,7 @@ AREAS = [
     ("send", "보내기", "차량 제어·객체 배치"),
     ("replay", "재현", "파일·궤적 재생"),
     ("examples", "예제", "경로 추종 등 예제 실행"),
+    ("automation", "Automation API", "API 호출·자동 테스트"),
 ]
 
 STATE_LABELS = {
@@ -268,10 +274,12 @@ def _run_async(fn: Callable[[], Any], on_done: Callable[[Any], None],
 class SimControlApp:
     def __init__(self) -> None:
         self.link = SimLink()
-        self.view_area = ViewArea(self.link.call, lambda: self.link.connected)
+        self.view_area = ViewArea(self.link.call, lambda: self.link.connected,
+                                  lambda: self.status.get("mode", ""))
         self.send_area = SendArea(self.link.call, lambda: self.link.connected,
                                   lambda: dpg.get_value("in_host").strip(), self.view_area.message_on_port)
         self.examples_area = ExamplesArea(self.link.call, lambda: self.link.connected)
+        self.automation_area = AutomationArea(self.link.call, lambda: self.link.client)
         self.replay_area = ReplayArea(self.link.call, lambda: self.link.connected)
         self.sim_settings = SimSettingsWindow(self.link.call, lambda: self.link.connected)
         self.stepper = stepper_mod.Stepper(lambda: (dpg.get_value("in_host").strip(), int(dpg.get_value("in_port"))))
@@ -285,15 +293,19 @@ class SimControlApp:
         self.log_filter_text = ""
         self.log_follow = True
         self.drawer_open = True
+        self.suite_key = ""  # the open suite's name; views and object picks are kept per suite
+        self._last_capture = 0.0
         self._poll_stop = threading.Event()
         self.title_font = 0
         self.bold_font = 0
         self.mono_font = 0
+        self.code_font = 0
 
     # ---- build --------------------------------------------------------------
 
     def build(self) -> None:
         self._load_font()
+        self.automation_area.mono_font = self.code_font
         self._build_theme()
         with dpg.window(tag="start_win", no_title_bar=True, no_move=True, no_resize=True):
             self._build_start()
@@ -310,6 +322,8 @@ class SimControlApp:
                                    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf"])
         bold = _first_existing([fonts_dir / "Pretendard-SemiBold.ttf", "C:/Windows/Fonts/malgunbd.ttf"]) or regular
         mono = _first_existing([fonts_dir / "NanumGothicCoding-Regular.ttf", "C:/Windows/Fonts/consola.ttf"])
+        # JSON in the Automation area: Consolas (no Hangul glyphs; Korean in a value shows as '?')
+        code = _first_existing(["C:/Windows/Fonts/consola.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"]) or mono
         if not regular:
             return
 
@@ -325,6 +339,7 @@ class SimControlApp:
             self.title_font = make(bold, TITLE_PX)
             self.bold_font = make(bold, BODY_PX)
             self.mono_font = make(mono, BODY_PX - 1) if mono else 0
+            self.code_font = make(code, BODY_PX - 1) if code else 0
         dpg.bind_font(body)
 
     def _bold(self, item: int) -> None:
@@ -403,6 +418,12 @@ class SimControlApp:
                                        callback=self._on_connect)
                         dpg.bind_item_theme("btn_connect", "th_primary")
                         dpg.add_text("", tag="st_connect", color=C_MUTED, wrap=card_w - 30)
+                        dpg.add_spacer(height=8)
+                        dpg.add_button(tag="btn_reset_state", label="저장된 화면 설정 초기화", width=-1,
+                                       callback=self._reset_saved_state)
+                        with dpg.tooltip("btn_reset_state"):
+                            dpg.add_text("IP·Port, 최근 Suite, 화면 배치와 입력값을 지웁니다.\n"
+                                         "다음 실행부터 기본값으로 시작합니다.")
                     with dpg.child_window(tag="card_3", width=card_w, height=card_h, border=True):
                         dpg.add_text("STEP 03", color=C_FAINT)
                         self._bold(dpg.add_text("시나리오 선택"))
@@ -420,6 +441,8 @@ class SimControlApp:
                                 with dpg.group(horizontal=True):
                                     dpg.add_input_text(tag="in_suite", hint="Suite 경로 (.msuite)", width=-90)
                                     dpg.add_button(label="찾기", width=-1, callback=self._browse_suite)
+                                dpg.add_combo((), tag="in_recent", width=-1, default_value="최근 Suite",
+                                              callback=lambda s, a: dpg.set_value("in_suite", a))
                                 dpg.add_button(tag="btn_open_suite", label="열고 시작", width=-1, height=36,
                                                callback=self._on_open_suite)
                                 dpg.add_text("", tag="st_suite", color=C_MUTED, wrap=card_w - 30)
@@ -506,18 +529,22 @@ class SimControlApp:
                         if key == "examples":
                             self.examples_area.build(f"area_{key}")
                             continue
+                        if key == "automation":
+                            self.automation_area.build(f"area_{key}")
+                            continue
                         dpg.add_text(label)
                         dpg.add_text(desc, color=C_MUTED)
                         dpg.add_text("(기존 기능을 이 영역으로 옮길 예정)", color=C_FAINT)
         with dpg.child_window(tag="drawer", border=False):
             with dpg.group(horizontal=True):
                 dpg.add_button(tag="btn_drawer", label="▼ 로그", callback=self._toggle_drawer)
-                dpg.add_combo(("ALL", "INFO", "WARN", "ERROR"), default_value="ALL", width=90,
+                dpg.add_combo(("ALL", "INFO", "WARN", "ERROR"), tag="log_level", default_value="ALL", width=90,
                               callback=lambda s, a: self._set_log_filter(level=a))
-                dpg.add_input_text(hint="검색", width=220, callback=lambda s, a: self._set_log_filter(text=a))
+                dpg.add_input_text(tag="log_search", hint="검색", width=220, callback=lambda s, a: self._set_log_filter(text=a))
                 add_switch("sw_log_follow", "자동 스크롤", default=True,
                            callback=lambda on: setattr(self, "log_follow", on))
                 dpg.add_button(label="지우기", callback=self._clear_log)
+                dpg.add_button(label="로그 폴더", callback=self._open_log_folder)
             with dpg.table(tag="log_table", header_row=True, scrollY=True, row_background=True,
                            borders_innerH=False, policy=dpg.mvTable_SizingFixedFit, height=-1):
                 dpg.add_table_column(label="시각", width_fixed=True, init_width_or_weight=140)
@@ -556,6 +583,7 @@ class SimControlApp:
         self.send_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         self.examples_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         self.replay_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
+        self.automation_area.set_size(dpg.get_viewport_client_width() - 200 - 40, body_h - 16)
         dpg.configure_item("drawer", height=drawer_h - 8)
         dpg.configure_item("log_table", show=self.drawer_open)
 
@@ -595,6 +623,7 @@ class SimControlApp:
         self.view_area.stop_all()
         self.send_area.shutdown()
         self.examples_area.shutdown()
+        self.automation_area.tests.shutdown()
         self.replay_area.shutdown()
         self.recorder.stop()
         self.stepper.shutdown()
@@ -622,6 +651,8 @@ class SimControlApp:
         def done(_r: Any) -> None:
             dpg.configure_item("btn_open_suite", enabled=True)
             dpg.set_value("st_suite", "")
+            user_state.add_recent_suite(path)
+            dpg.configure_item("in_recent", items=user_state.get("recent_suites", []))
             self._enter_workspace()
 
         def failed(e: Exception) -> None:
@@ -696,6 +727,8 @@ class SimControlApp:
         else:
             dpg.set_value("st_current", "열린 Suite 가 없습니다. 아래에서 Suite 를 여세요.")
         dpg.configure_item("btn_enter", enabled=bool(suite))
+        if suite and suite != self.suite_key:
+            self._enter_suite(suite)
         dpg.configure_item("grp_not_connected", show=False)
         dpg.configure_item("grp_connected", show=True)
         dpg.set_value("tb_conn", f"{dpg.get_value('in_host')}:{dpg.get_value('in_port')}")
@@ -710,12 +743,23 @@ class SimControlApp:
         self.send_area.place.on_status(status)
         self.examples_area.on_status(status)
         self.replay_area.on_status(status)
-        dpg.set_value("tb_time", self._time_text(tm))
+        dpg.set_value("tb_time", self._time_text(tm, self._smoothed_fps(tm)))
         self.stepper.on_status(status, tm)
         self._show_stepper()
 
+    def _smoothed_fps(self, tm: Dict[str, Any]) -> Optional[float]:
+        # measured_fps covers only the last frame and jumps between polls; show the mean of the last
+        # FPS_SAMPLES polls instead
+        fps = (tm.get("state") or {}).get("measured_fps")
+        samples = self.__dict__.setdefault("_fps_samples", deque(maxlen=FPS_SAMPLES))
+        if not fps:
+            samples.clear()
+            return None
+        samples.append(float(fps))
+        return sum(samples) / len(samples)
+
     @staticmethod
-    def _time_text(tm: Dict[str, Any]) -> str:
+    def _time_text(tm: Dict[str, Any], fps: Optional[float] = None) -> str:
         config, st = tm.get("config") or {}, tm.get("state") or {}
         mode = config.get("mode", "")
         if mode == "TIME_MODE_FIXED":
@@ -724,7 +768,11 @@ class SimControlApp:
             text = "Variable"
         else:
             return ""
+        # Measured FPS next to the mode: sensors are made once per rendered frame, so a stream below its
+        # target rate while FPS is low is the simulator's pace, not the receiver
         rtf = st.get("measured_rtf")
+        if fps:
+            text += f" · {float(fps):.0f} FPS"
         return text + (f" · RTF {float(rtf):.2f}" if rtf is not None else "")
 
     def _on_lost(self, exc: Exception) -> None:
@@ -785,6 +833,73 @@ class SimControlApp:
             dpg.configure_item(f"area_{k}", show=(k == key))
             dpg.bind_item_theme(f"nav_{k}", "th_selected" if k == key else 0)
 
+    # ---- saved state (user_state) -------------------------------------------
+
+    def _restore_global(self) -> None:
+        g = user_state.get
+        dpg.set_value("in_host", g("host", DEFAULT_HOST))
+        dpg.set_value("in_port", int(g("port", DEFAULT_PORT)))
+        dpg.set_value("in_suite", g("suite", ""))
+        dpg.configure_item("in_recent", items=g("recent_suites", []))
+        if g("drawer_open", True) != self.drawer_open:
+            self._toggle_drawer()
+        dpg.set_value("log_level", g("log_level", "ALL"))
+        dpg.set_value("log_search", g("log_search", ""))
+        self._set_log_filter(level=dpg.get_value("log_level"), text=dpg.get_value("log_search"))
+        user_state.apply_widgets(g("widgets", {}))
+        self.send_area._set_tab(g("send_tab", "veh"))
+        self.examples_area._set_tab(g("examples_tab", "pf"))
+        self.automation_area.restore_state(g("automation", {}))
+        self._select_area(g("area", "view"))
+
+    def _enter_suite(self, key: str) -> None:
+        """Another suite is open: its own views and object picks, or the defaults when it has none."""
+        self._capture_state()  # the old suite's, before they are replaced
+        self.suite_key = key
+        per = (user_state.get("suites", {}) or {}).get(key, {})
+        self.view_area.restore_state(per.get("view"))
+        self.send_area.shutdown()
+        self.send_area.targets, self.send_area.target = [], None
+        dpg.delete_item("sa_targets", children_only=True)
+        dpg.configure_item("sa_form_body", show=False)
+        dpg.configure_item("sa_fb_card", show=False)
+        self.send_area.pending_target = per.get("send_target", "")
+        if self.area == "send" and self.link.connected:
+            self.send_area.refresh()
+        self.examples_area.vehicles = []
+        # A suite without saved picks starts empty; the object lists pick their first entry
+        picks = {t: "" for t in user_state.SUITE_WIDGET_TAGS}
+        picks.update(per.get("widgets", {}))
+        user_state.apply_widgets(picks, switches=())
+
+    def _capture_state(self) -> None:
+        values: Dict[str, Any] = {
+            "host": dpg.get_value("in_host").strip(), "port": int(dpg.get_value("in_port")),
+            "suite": dpg.get_value("in_suite").strip(), "area": self.area, "drawer_open": self.drawer_open,
+            "log_level": dpg.get_value("log_level"), "log_search": dpg.get_value("log_search"),
+            "send_tab": self.send_area.tab, "examples_tab": self.examples_area.tab,
+            "automation": self.automation_area.export_state(),
+            "widgets": user_state.capture_widgets(),
+            "window": {"w": dpg.get_viewport_width(), "h": dpg.get_viewport_height(),
+                       "pos": list(dpg.get_viewport_pos())},
+        }
+        # A suite's part only once its saved views are back, so a half-restored state is not written
+        if self.suite_key and self.view_area._pending_state is None:
+            suites = dict(user_state.get("suites", {}) or {})
+            target = self.send_area.target
+            suites[self.suite_key] = {
+                "view": self.view_area.export_state(),
+                "send_target": target.name if target is not None else self.send_area.pending_target,
+                "widgets": user_state.capture_widgets(user_state.SUITE_WIDGET_TAGS, ()),
+            }
+            values["suites"] = suites
+        user_state.update(values)
+
+    def _reset_saved_state(self) -> None:
+        user_state.reset()
+        self._reset_done = True
+        log_store.info("설정", "저장된 화면 설정을 지웠습니다. 다음 실행부터 기본값으로 시작합니다.")
+
     # ---- log drawer ---------------------------------------------------------
 
     def _matches(self, e: log_store.LogEntry) -> bool:
@@ -828,6 +943,18 @@ class SimControlApp:
         for e in [x for x in entries if self._matches(x)][-LOG_ROWS_MAX:]:
             self._add_log_row(e)
 
+    def _open_log_folder(self) -> None:
+        # Each run appends to its own file there (log_store); clearing the drawer leaves the file whole
+        folder = log_store.LOG_DIR
+        folder.mkdir(exist_ok=True)
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(str(folder))  # noqa: S606 - local folder only
+            else:
+                subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(folder)])
+        except OSError as exc:
+            log_store.warn("로그", f"폴더를 열 수 없습니다: {folder} ({exc})")
+
     def _clear_log(self) -> None:
         log_store.clear()
         dpg.delete_item("log_table", children_only=True, slot=1)
@@ -840,11 +967,18 @@ class SimControlApp:
         # thread, which shares the implicit container stack with this loop: rows built in a callback
         # (the interface list) and rows built here (the log) ended up in each other's tables.
         dpg.configure_app(manual_callback_management=True)
+        user_state.load()
         self.build()
-        dpg.create_viewport(title=TITLE, width=1440, height=900, min_width=960, min_height=640)
+        win = user_state.get("window", {}) or {}
+        dpg.create_viewport(title=TITLE, width=int(win.get("w", 1440)), height=int(win.get("h", 900)),
+                            min_width=960, min_height=640)
         dpg.set_viewport_resize_callback(lambda: self._apply_layout())
         dpg.setup_dearpygui()
         dpg.show_viewport()
+        pos = win.get("pos")
+        if isinstance(pos, list) and len(pos) == 2 and pos[0] > -100 and pos[1] > -100:
+            dpg.set_viewport_pos(pos)
+        self._restore_global()
         self._apply_layout()
         log_store.info("앱", "SimControl 시작")
         last_error = ""
@@ -860,8 +994,13 @@ class SimControlApp:
                 self.send_area.tick(self.area == "send")
                 self.examples_area.tick(self.area == "examples")
                 self.replay_area.tick(self.area == "replay")
+                self.automation_area.tick(self.area == "automation")
                 self.recorder.tick()
                 self._tick_rec_button()
+                if time.monotonic() - self._last_capture > 1.0 and not getattr(self, "_reset_done", False):
+                    self._last_capture = time.monotonic()
+                    self._capture_state()
+                    user_state.tick()
             except Exception:
                 text = traceback.format_exc()
                 if text != last_error:
@@ -870,6 +1009,9 @@ class SimControlApp:
                     log_store.error("앱", text.strip().splitlines()[-1])
                     _write_error_log(text)
             dpg.render_dearpygui_frame()
+        if not getattr(self, "_reset_done", False):
+            self._capture_state()
+            user_state.save()
         self._poll_stop.set()
         self.view_area.stop_all()
         self.send_area.shutdown()

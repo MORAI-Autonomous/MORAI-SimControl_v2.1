@@ -18,7 +18,7 @@
 | [시나리오 운용 (Suite·Project·Scenario, 편집·재생)](#area-scenario) | `suites/scenario/` | 33 |
 | [시간 모드 (GetTimeMode·SetTimeMode·StepSimulation)](#area-time_mode) | `suites/time_mode/` | 9 |
 | [관측 (시점·화면 좌표·캡처·카메라 이미지)](#area-observation) | `suites/observation/` | 14 |
-| [도로 조회·배치 위치 (GetRoadsNearby·GetLinkConnections·FindPlacement)](#area-map) | `suites/map/` | 23 |
+| [도로 조회·배치 위치 (GetRoadsNearby·GetLinkConnections·FindPlacement)](#area-map) | `suites/map/` | 25 |
 | [네트워크 (템플릿·생성·수정·삭제)](#area-network) | `suites/network/` | 11 |
 | [Fidelity 설정](#area-fidelity) | `suites/fidelity/` | 6 |
 | [Data Gen (보드 전환·Config·Item·생성, 테스트 Suite 다음에 실행)](#area-zy_datagen) | `suites/zy_datagen/` | 16 |
@@ -27,7 +27,7 @@
 | [environment](#area-environment) | `suites/environment/` | 7 |
 | [zw_traffic_signal](#area-zw_traffic_signal) | `suites/zw_traffic_signal/` | 8 |
 | [zx_continuous](#area-zx_continuous) | `suites/zx_continuous/` | 16 |
-| **합계** | | **227** |
+| **합계** | | **229** |
 
 <a id="area-catalog"></a>
 
@@ -66,7 +66,7 @@ Entity API: CreateEntity, SetEntityTransform, ListEntities, GetEntityState, Dele
 | `test_deleted_in_edit_stays_deleted_in_play` | 편집 모드에서 지운 차량은 PLAY 로 바꿔도 다시 나타나지 않는다. |  |
 | `test_temporary_vehicle_in_play` | PLAY 에서 만든 차량은 이번 실행에만 있는 임시 엔티티(persistent false)다. |  |
 | `test_clear_refused_in_play` | PLAY 에서 ClearEntities 는 WRONG_MODE 로 거절한다. |  |
-| `test_obstacle_refused_in_play` | PLAY 에서는 차량·장착 센서만 만들 수 있어, 장애물 CreateEntity 는 WRONG_MODE 로 거절한다. |  |
+| `test_temporary_obstacle_in_play` | PLAY 에서는 장애물도 이번 실행에만 있는 임시 엔티티(persistent false)로 만든다 (MSVM-3225). |  |
 | `test_clear_entities` | 편집 모드에서 ClearEntities 는 시나리오의 엔티티를 모두 지우고 지운 개수를 돌려준다 (열린 시나리오의 엔티티도 메모리에서 지워진다). |  |
 
 ### [test_vehicle_settings.py](suites/entity/test_vehicle_settings.py)
@@ -302,8 +302,10 @@ FindPlacement (0x01090003) in every mode: near a point, in view, latitude / long
 | 테스트 | 확인 내용 | 경우 |
 |---|---|---|
 | `test_near_point` | near_point 로 찾은 자리는 그 차선 중심선 위에서 차선 방향을 향한다. |  |
-| `test_in_view_matches_near_point` | in_view 는 화면 가운데 지점의 near_point 와 같은 차선을 준다. |  |
-| `test_in_view_lane_1` | in_view 에 차선 번호 1 을 주면 교차로 밖의 1 차선 위 자리를 준다. |  |
+| `test_in_view_point_by_default` | in_view 는 기본(POINT)으로 화면 가운데 지점을 그대로 주고, 차선 필드는 없다 (MSVM-3051). |  |
+| `test_in_view_lane_matches_near_point` | in_view 를 LANE 으로 주면 화면 가운데 지점의 near_point 와 같은 차선을 준다. |  |
+| `test_in_view_lane_number_needs_lane_target` | in_view 의 lane_number 는 LANE 에서만 쓸 수 있어, POINT(기본) 와 함께 주면 MALFORMED_REQUEST 로 거절한다. |  |
+| `test_in_view_lane_1` | in_view 를 LANE·차선 번호 1 로 주면 교차로 밖의 1 차선 위 자리를 준다. |  |
 | `test_latitude_longitude` | 맵 원점의 위경도로 찾은 자리와 맵 좌표 (0, 0) 으로 찾은 자리가 같다 (1 m 이내). |  |
 | `test_random_same_seed` | random 은 같은 seed 면 같은 자리를 주고, 교차로 밖 차선 위, 화면 가운데에서 100 m 이내다. |  |
 | `test_near_junction` | near_junction 은 가장 가까운 교차로 가운데(5 m 이내)의 그 교차로 차선 위 자리를 준다. |  |

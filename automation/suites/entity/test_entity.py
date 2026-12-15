@@ -163,11 +163,12 @@ def test_clear_refused_in_play(client, play_mode):
     expect_error(lambda: client.call("ClearEntities"), "WRONG_MODE")
 
 
-def test_obstacle_refused_in_play(client, play_mode, obstacle_model, spot):
-    """PLAY 에서는 차량·장착 센서만 만들 수 있어, 장애물 CreateEntity 는 WRONG_MODE 로 거절한다."""
-    x, y, z = spot
-    expect_error(lambda: client.call("CreateEntity", model_name=obstacle_model,
-                                     initial_transform=transform(x, y, z)), "WRONG_MODE")
+def test_temporary_obstacle_in_play(client, play_mode, make_vehicle, obstacle_model):
+    """PLAY 에서는 장애물도 이번 실행에만 있는 임시 엔티티(persistent false)로 만든다 (MSVM-3225)."""
+    answer = make_vehicle("et_tmp_obstacle", dx=10, model_name=obstacle_model)
+    assert not answer.get("persistent", False)
+    row = listed(client).get("et_tmp_obstacle")
+    assert row is not None and not row.get("persistent", False)
 
 
 def test_clear_entities(client, edit_vehicle):

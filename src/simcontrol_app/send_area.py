@@ -92,6 +92,7 @@ class SendArea:
         self._fb_port = 0
         self._last_ui = 0.0
         self.tab = "veh"
+        self.pending_target = ""  # saved receiver (network name) to select once the list arrives
         self.place = PlaceTab(call, is_connected)
 
     # ---- build --------------------------------------------------------------
@@ -235,6 +236,11 @@ class SendArea:
         if not self.targets:
             note = "수신 네트워크가 없습니다. 시뮬레이터 편집 모드에서 Vehicle Manual Control 등을 만드세요."
         dpg.set_value("sa_targets_note", note)
+        if self.pending_target:
+            index = next((i for i, t in enumerate(self.targets) if t.name == self.pending_target), None)
+            self.pending_target = ""
+            if index is not None:
+                self.select(index)
 
     def _target_handlers(self) -> str:
         if not dpg.does_item_exist("sa_tgt_handlers"):
