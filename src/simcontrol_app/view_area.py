@@ -259,15 +259,15 @@ class ViewArea:
                                    policy=dpg.mvTable_SizingStretchProp, scrollY=True, height=-1,
                                    freeze_rows=1):  # the header row stays while the list scrolls
                         # Fixed widths so the state columns stay put; the name takes the rest
-                        dpg.add_table_column(label="#", width_fixed=True, init_width_or_weight=32)
-                        dpg.add_table_column(label="종류", width_fixed=True, init_width_or_weight=80)
-                        dpg.add_table_column(label="네트워크 · 템플릿", width_stretch=True, init_width_or_weight=1.0)
-                        dpg.add_table_column(label="포트", width_fixed=True, init_width_or_weight=70)
-                        dpg.add_table_column(label="인터페이스 상태", width_fixed=True, init_width_or_weight=130)
-                        dpg.add_table_column(label="인터페이스 On/Off", width_fixed=True, init_width_or_weight=140)
-                        dpg.add_table_column(label="센서 출력 상태", width_fixed=True, init_width_or_weight=130)
-                        dpg.add_table_column(label="센서 출력 On/Off", width_fixed=True, init_width_or_weight=140)
-                        dpg.add_table_column(label="", width_fixed=True, init_width_or_weight=80)
+                        # State and its switch side by side for each of the three things a stream needs:
+                        # the interface, the sensor output and a viewer here
+                        for label, w in (("번호", 44), ("종류", 70), ("이름", 0), ("센서", 110), ("템플릿", 0),
+                                         ("포트", 60), ("인터페이스", 100), ("켜기/끄기", 80), ("센서 출력", 100),
+                                         ("켜기/끄기", 80), ("뷰어", 100), ("켜기/끄기", 80)):
+                            if w:
+                                dpg.add_table_column(label=label, width_fixed=True, init_width_or_weight=w)
+                            else:
+                                dpg.add_table_column(label=label, width_stretch=True, init_width_or_weight=1.0)
                 # Drag this bar to share the height between the list and the views
                 dpg.add_button(tag="va_split", label="", width=-1, height=6)
                 with dpg.tooltip("va_split"):
@@ -669,10 +669,9 @@ class ViewArea:
             row = dpg.add_table_row(parent="va_src_table")
             dpg.add_text(str(no), color=C_FAINT, parent=row)
             self._src_rows[st.name] = row
-            owner = f" · {', '.join(st.entities)}" if st.entities else ""
             # A click on the row's text selects it (highlighted); buttons keep their own clicks
             c: Dict[str, int] = {}
-            for n, text in enumerate((st.kind, f"{st.name}{owner}  ({st.template})", str(st.port))):
+            for n, text in enumerate((st.kind, st.name, ", ".join(st.entities) or "-", st.template, str(st.port))):
                 t = dpg.add_text(text, parent=row)
                 if n == 0:
                     c["first"] = t  # its top edge locates the row for a click anywhere on it
@@ -693,10 +692,11 @@ class ViewArea:
                                                   callback=lambda s, a, u: self._set_output(u), user_data=st.name)
                     with dpg.tooltip(c["out_btn"]):
                         dpg.add_text("센서 속성이라 모드와 관계없이 바꿀 수 있습니다")
-            with dpg.group(parent=row):
-                c["shown"] = dpg.add_text("표시 중", color=C_ACCENT)
-                c["add"] = dpg.add_button(label="추가", callback=lambda s, a, u: self._add_by_name(u), user_data=st.name)
-                c["later"] = dpg.add_text("다음 단계", color=C_FAINT)
+            c["view_text"] = dpg.add_text("-", color=C_FAINT, parent=row)
+            with dpg.group(horizontal=True, parent=row):
+                if st.supported:
+                    c["view_btn"] = dpg.add_button(label="", small=True, width=48,
+                                                   callback=lambda s, a, u: self._toggle_view(u), user_data=st.name)
             self._src_cells[st.name] = c
 
     def _update_src_rows(self) -> None:
@@ -722,10 +722,11 @@ class ViewArea:
                               ("" if on else f"\n{st.output_off} 이 이 데이터를 만들지 않아 보낼 것이 없습니다"))
                 wait = ("out", st.name) in busy
                 dpg.configure_item(c["out_btn"], label="…" if wait else ("끄기" if on else "켜기"), enabled=not wait)
-            shown = st.port in open_ports
-            dpg.configure_item(c["shown"], show=shown)
-            dpg.configure_item(c["add"], show=not shown and st.supported)
-            dpg.configure_item(c["later"], show=not shown and not st.supported)
+            if st.supported:
+                shown = st.port in open_ports
+                dpg.set_value(c["view_text"], "● 표시 중" if shown else "○ 꺼짐")
+                dpg.configure_item(c["view_text"], color=C_ACCENT if shown else C_FAINT)
+                dpg.configure_item(c["view_btn"], label="끄기" if shown else "켜기")
         self._paint_src_selection()
         n_cam = sum(1 for s in self.streams if s.supported)
         dpg.set_value("va_src_note", f"{len(self.streams)}개 · 표시 가능 {n_cam}개")
@@ -733,10 +734,16 @@ class ViewArea:
     def _stream(self, name: str) -> Optional[Stream]:
         return next((s for s in self.streams if s.name == name), None)
 
-    def _add_by_name(self, name: str) -> None:
+    def _toggle_view(self, name: str) -> None:
+        """Viewer on adds a view of the stream; off closes it."""
         st = self._stream(name)
-        if st is not None:
+        if st is None:
+            return
+        slot = next((i for i, v in enumerate(self.views) if v and v.stream.port == st.port), None)
+        if slot is None:
             self.add_view(st)
+        else:
+            self.close_view(slot)
 
     def _set_active(self, name: str) -> None:
         """Switch one interface (EDIT mode only). Only that row's button waits; the others stay usable."""
