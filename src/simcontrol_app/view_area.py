@@ -214,7 +214,8 @@ class ViewArea:
         self._get_mode = get_mode   # scenario mode from the app's status poll
         self._get_state = get_state  # scenario play state from the same poll
         self._changed_in_edit = False  # an interface was switched in EDIT: remind to save on leaving it
-        self._toggling = False
+        self._src_busy: set = set()  # (column, stream name) switches still waiting for the simulator
+        self._src_cells: Dict[str, Dict[str, int]] = {}
         self._is_connected = is_connected
         self.streams: List[Stream] = []
         self.views: List[Optional[View]] = [None] * MAX_VIEWS
@@ -650,105 +651,146 @@ class ViewArea:
             else:
                 dpg.unhighlight_table_row("va_src_table", i)
 
+    @staticmethod
+    def _src_shape(streams: List[Stream]) -> list:
+        """What the rows are made of; while it stays the same the rows are updated in place."""
+        return [(s.name, s.kind, s.template, s.port, tuple(s.entities), bool(s.output_key)) for s in streams]
+
     def _fill_sources(self, streams: List[Stream]) -> None:
+        # Rows are rebuilt only when the list itself changes. Rebuilding under the mouse lost clicks
+        # (a press on a button that was deleted before the release) and once doubled them, so state
+        # changes only relabel the cells that already exist.
         self.streams = streams
+        if self._src_shape(streams) != getattr(self, "_src_shape_built", None) or not self._src_cells:
+            self._build_src_rows(streams)
+        self._update_src_rows()
+
+    def _build_src_rows(self, streams: List[Stream]) -> None:
         dpg.delete_item("va_src_table", children_only=True, slot=1)
         self._src_rows: Dict[str, int] = {}
-        open_ports = {v.stream.port for v in self.views if v}
+        self._src_cells: Dict[str, Dict[str, int]] = {}
+        self._src_shape_built = self._src_shape(streams)
         for st in streams:
             # Explicit parents only: callbacks run on DearPyGui's own thread, and the implicit container
             # stack is shared with the UI loop, so rows could land in another table (the log)
             row = dpg.add_table_row(parent="va_src_table")
             self._src_rows[st.name] = row
+            click = self._src_click_handler(st.name)
             owner = f" · {', '.join(st.entities)}" if st.entities else ""
             # A click on the row's text selects it (highlighted); buttons keep their own clicks
             for text in (st.kind, f"{st.name}{owner}  ({st.template})", str(st.port)):
-                dpg.bind_item_handler_registry(dpg.add_text(text, parent=row), self._src_click_handler(st.name))
+                dpg.bind_item_handler_registry(dpg.add_text(text, parent=row), click)
+            c: Dict[str, int] = {}
             # Two settings, both needed for data: the interface (network setting, EDIT mode only) and
             # the sensor's output option (settings_json, any mode). Each column shows and switches one.
-            edit = getattr(self, "_edit_mode", False)
-            dpg.bind_item_handler_registry(
-                dpg.add_text("● 활성" if st.active else "○ 비활성", color=C_PASS if st.active else C_FAINT, parent=row),
-                self._src_click_handler(st.name))
+            c["if_text"] = dpg.add_text("", parent=row)
+            dpg.bind_item_handler_registry(c["if_text"], click)
             with dpg.group(horizontal=True, parent=row):
-                b = dpg.add_button(label="끄기" if st.active else "켜기", small=True, enabled=edit,
-                                   callback=lambda s, a, u: self._set_active(u, not u.active), user_data=st)
-                with dpg.tooltip(b):
-                    dpg.add_text("인터페이스 설정 (Activate)" +
-                                 ("" if edit else "\n편집 모드에서만 바꿀 수 있습니다 (상단 [편집])"))
-            if not st.output_key:
-                dpg.bind_item_handler_registry(dpg.add_text("-", color=C_FAINT, parent=row),
-                                               self._src_click_handler(st.name))
-                dpg.add_text("", parent=row)
-            else:
-                on = not st.output_off
-                t = dpg.add_text("● 켜짐" if on else "○ 꺼짐", color=C_PASS if on else C_WARN, parent=row)
-                dpg.bind_item_handler_registry(t, self._src_click_handler(st.name))
-                with dpg.tooltip(t):
-                    dpg.add_text(f"센서 속성 {st.output_key}" +
-                                 ("" if on else f"\n{st.output_off} 이 이 데이터를 만들지 않아 보낼 것이 없습니다"))
-                with dpg.group(horizontal=True, parent=row):
-                    b = dpg.add_button(label="끄기" if on else "켜기", small=True,
-                                       callback=lambda s, a, u: self._set_output(u, bool(u.output_off)), user_data=st)
-                    with dpg.tooltip(b):
+                c["if_btn"] = dpg.add_button(label="", small=True, width=48,
+                                             callback=lambda s, a, u: self._set_active(u), user_data=st.name)
+                with dpg.tooltip(c["if_btn"]):
+                    c["if_tip"] = dpg.add_text("")
+            c["out_text"] = dpg.add_text("-", color=C_FAINT, parent=row)
+            dpg.bind_item_handler_registry(c["out_text"], click)
+            with dpg.group(horizontal=True, parent=row):
+                if st.output_key:
+                    with dpg.tooltip(c["out_text"]):
+                        c["out_tip"] = dpg.add_text("")
+                    c["out_btn"] = dpg.add_button(label="", small=True, width=48,
+                                                  callback=lambda s, a, u: self._set_output(u), user_data=st.name)
+                    with dpg.tooltip(c["out_btn"]):
                         dpg.add_text("센서 속성이라 모드와 관계없이 바꿀 수 있습니다")
-            if st.port in open_ports:
-                dpg.add_text("표시 중", color=C_ACCENT, parent=row)
-            elif st.supported:
-                dpg.add_button(label="추가", callback=lambda s, a, u: self.add_view(u), user_data=st, parent=row)
-            else:
-                dpg.add_text("다음 단계", color=C_FAINT, parent=row)
-        self._paint_src_selection()
-        n_cam = sum(1 for s in streams if s.supported)
-        dpg.set_value("va_src_note", f"{len(streams)}개 · 표시 가능 {n_cam}개")
+            with dpg.group(parent=row):
+                c["shown"] = dpg.add_text("표시 중", color=C_ACCENT)
+                c["add"] = dpg.add_button(label="추가", callback=lambda s, a, u: self._add_by_name(u), user_data=st.name)
+                c["later"] = dpg.add_text("다음 단계", color=C_FAINT)
+            self._src_cells[st.name] = c
 
-    def _set_active(self, stream: Stream, active: bool) -> None:
-        # One click once: the list is rebuilt under the mouse after a change, and the new button took
-        # the same click again (the log showed every change undone 0.3 s later)
-        now = time.monotonic()
-        if self._toggling or now < getattr(self, "_toggle_quiet_until", 0.0):
+    def _update_src_rows(self) -> None:
+        edit = getattr(self, "_edit_mode", False)
+        busy = self._src_busy
+        open_ports = {v.stream.port for v in self.views if v}
+        for st in self.streams:
+            c = self._src_cells.get(st.name)
+            if not c:
+                continue
+            dpg.configure_item(c["if_text"], color=C_PASS if st.active else C_FAINT)
+            dpg.set_value(c["if_text"], "● 활성" if st.active else "○ 비활성")
+            wait = ("if", st.name) in busy
+            dpg.configure_item(c["if_btn"], label="…" if wait else ("끄기" if st.active else "켜기"),
+                               enabled=edit and not wait)
+            dpg.set_value(c["if_tip"], "인터페이스 설정 (Activate)" +
+                          ("" if edit else "\n편집 모드에서만 바꿀 수 있습니다 (상단 [편집])"))
+            if st.output_key:
+                on = not st.output_off
+                dpg.configure_item(c["out_text"], color=C_PASS if on else C_WARN)
+                dpg.set_value(c["out_text"], "● 켜짐" if on else "○ 꺼짐")
+                dpg.set_value(c["out_tip"], f"센서 속성 {st.output_key}" +
+                              ("" if on else f"\n{st.output_off} 이 이 데이터를 만들지 않아 보낼 것이 없습니다"))
+                wait = ("out", st.name) in busy
+                dpg.configure_item(c["out_btn"], label="…" if wait else ("끄기" if on else "켜기"), enabled=not wait)
+            shown = st.port in open_ports
+            dpg.configure_item(c["shown"], show=shown)
+            dpg.configure_item(c["add"], show=not shown and st.supported)
+            dpg.configure_item(c["later"], show=not shown and not st.supported)
+        self._paint_src_selection()
+        n_cam = sum(1 for s in self.streams if s.supported)
+        dpg.set_value("va_src_note", f"{len(self.streams)}개 · 표시 가능 {n_cam}개")
+
+    def _stream(self, name: str) -> Optional[Stream]:
+        return next((s for s in self.streams if s.name == name), None)
+
+    def _add_by_name(self, name: str) -> None:
+        st = self._stream(name)
+        if st is not None:
+            self.add_view(st)
+
+    def _set_active(self, name: str) -> None:
+        """Switch one interface (EDIT mode only). Only that row's button waits; the others stay usable."""
+        stream = self._stream(name)
+        if stream is None or ("if", name) in self._src_busy:
             return
-        self._toggling = True
+        active = not stream.active
+        self._src_busy.add(("if", name))
+        self._update_src_rows()
         word = "활성" if active else "비활성"
-        dpg.set_value("va_src_note", f"{stream.name} {word}로 바꾸는 중…")
 
         def worker() -> None:
             try:
-                self._call("UpdateNetwork", name=stream.name, set_active=True, active=active)
+                self._call("UpdateNetwork", name=name, set_active=True, active=active)
             except Exception as exc:
                 msg = ("편집 모드에서만 바꿀 수 있습니다" if "WRONG_MODE" in str(exc) else str(exc))
-                ui_queue.post(lambda m=msg: log_store.warn("보기", f"{stream.name} {word} 실패: {m}"))
+                ui_queue.post(lambda m=msg: log_store.warn("보기", f"{name} {word} 실패: {m}"))
             else:
                 self._changed_in_edit = True
-                ui_queue.post(lambda: log_store.info("보기", f"{stream.name} → {word}"))
-            ui_queue.post(self.refresh_sources)   # the list shows the simulator's state either way
-            ui_queue.post(self._toggle_done)
+                ui_queue.post(lambda: log_store.info("보기", f"{name} → {word}"))
+            ui_queue.post(lambda: self._src_done(("if", name)))
         threading.Thread(target=worker, daemon=True).start()
 
-    def _set_output(self, stream: Stream, on: bool) -> None:
+    def _set_output(self, name: str) -> None:
         """Switch the stream's camera output (sensor settings_json key); works in any mode."""
-        now = time.monotonic()
-        if self._toggling or now < getattr(self, "_toggle_quiet_until", 0.0) or not stream.output_key:
+        stream = self._stream(name)
+        if stream is None or not stream.output_key or ("out", name) in self._src_busy:
             return
-        self._toggling = True
+        on, key = bool(stream.output_off), stream.output_key
+        self._src_busy.add(("out", name))
+        self._update_src_rows()
         word = "켬" if on else "끔"
-        dpg.set_value("va_src_note", f"{', '.join(stream.entities)} 출력 바꾸는 중…")
 
         def worker() -> None:
             for cam in stream.entities:
                 try:
                     self._call("SetEntitySettings", entity_id=cam,
-                               sensor_config={"settings_json": json.dumps({stream.output_key: on})})
-                    ui_queue.post(lambda c=cam: log_store.info("보기", f"{c} 출력 {word}: {stream.output_key}"))
+                               sensor_config={"settings_json": json.dumps({key: on})})
+                    ui_queue.post(lambda c=cam: log_store.info("보기", f"{c} 출력 {word}: {key}"))
                 except Exception as exc:
-                    ui_queue.post(lambda c=cam, e=exc: log_store.warn("보기", f"{c} 출력 {stream.output_key} 실패: {e}"))
-            ui_queue.post(self.refresh_sources)
-            ui_queue.post(self._toggle_done)
+                    ui_queue.post(lambda c=cam, e=exc: log_store.warn("보기", f"{c} 출력 {key} 실패: {e}"))
+            ui_queue.post(lambda: self._src_done(("out", name)))
         threading.Thread(target=worker, daemon=True).start()
 
-    def _toggle_done(self) -> None:
-        self._toggling = False
-        self._toggle_quiet_until = time.monotonic() + 1.0
+    def _src_done(self, job: tuple) -> None:
+        self._src_busy.discard(job)
+        self.refresh_sources()   # the list shows the simulator's state either way
 
     # ---- views --------------------------------------------------------------
 
@@ -1266,7 +1308,7 @@ class ViewArea:
                                  "다음에 시나리오를 열 때도 유지하려면 편집 모드에서 시나리오를 저장하세요")
         self._seen_mode = mode
         # Fill the sensor list on its own once connected
-        if self._is_connected() and not self._toggling and now - getattr(self, "_last_auto_src", 0.0) > 5.0:
+        if self._is_connected() and not self._src_busy and now - getattr(self, "_last_auto_src", 0.0) > 5.0:
             self._last_auto_src = now
             self.refresh_sources(quiet=bool(self.streams))
         for view in self.views:
